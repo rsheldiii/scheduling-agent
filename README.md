@@ -1,10 +1,10 @@
 # Live Scheduling Assistant
 
-An MCP client prepares a phone task, asks the owner about missing details, and places a call through Twilio. OpenAI `gpt-live-1` handles continuous speech and listening. Its managed Responses backend handles reasoning and four narrowly scoped tools. A post-call worker records the outcome and, when confirmed details are sufficient, creates a Google Calendar event.
+An MCP client prepares a phone task, asks the owner about missing details, and places a call through Twilio. OpenAI `gpt-live-1.2` handles continuous speech and listening. Its managed Responses backend handles reasoning and four narrowly scoped tools. A post-call worker records the outcome and, when confirmed details are sufficient, creates a Google Calendar event.
 
 ## Run locally
 
-Requires Python 3.12+, `uv`, an OpenAI project with access to `gpt-live-1` and the configured text models, and a Twilio voice number.
+Requires Python 3.12+, `uv`, an OpenAI project with access to `gpt-live-1.2` and the configured text models, and a Twilio voice number.
 
 ```bash
 uv sync --frozen
@@ -132,7 +132,7 @@ MCP clients must use `discuss_call` in place of `prepare_call`, and submit answe
 
 ## Configuration and verification
 
-See `.env.example` for required credentials and optional settings. Model defaults are `LIVE_MODEL=gpt-live-1` and `PREPARE_MODEL`, `DELEGATION_MODEL`, `SUMMARY_MODEL`, `COMPLETION_MODEL` set to `gpt-5.6-terra`. `LIVE_VOICE` defaults to `cedar`. Set `MAX_CALL_DURATION_SECONDS` to change the default 600-second ceiling. OpenAI access and model availability must be verified for the deployment's project.
+See `.env.example` for required credentials and optional settings. Model defaults are `LIVE_MODEL=gpt-live-1.2` and `PREPARE_MODEL`, `DELEGATION_MODEL`, `SUMMARY_MODEL`, `COMPLETION_MODEL` set to `gpt-6.1-terra`. `LIVE_VOICE` defaults to `cedar`. Set `MAX_CALL_DURATION_SECONDS` to change the default 600-second ceiling. OpenAI access and model availability must be verified for the deployment's project.
 
 ```bash
 uv run pytest -q -W error

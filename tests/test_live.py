@@ -12,6 +12,7 @@ from src.completion import Completion
 from src.privacy import decrypt_evidence
 
 AUDIO = base64.b64encode(b"\xff" * 160).decode()
+SPEECH = base64.b64encode(b"\x90" * 160).decode()
 
 
 class FakeConnection:
@@ -189,11 +190,11 @@ async def test_goodbye_waits_for_twilio_playback_ack(isolated_calls, monkeypatch
     runtime.ready.set()
     runtime.close_requested = time.monotonic() - 3
     runtime.last_output = time.monotonic() - 2
-    runtime.pending_marks["goodbye"] = 160
+    runtime.unplayed.add("goodbye")
     watcher = asyncio.create_task(runtime.watch())
     await asyncio.sleep(.12)
     assert not runtime.done.is_set()
-    runtime.pending_marks.clear()
+    runtime.unplayed.clear()
     await asyncio.wait_for(runtime.done.wait(), 1)
     await watcher
     assert runtime.reason == "assistant_finished"
@@ -207,8 +208,15 @@ async def test_spoken_completion_hangs_up_without_an_end_call_tool(isolated_call
     await runtime.ready.wait()
     await conn.events.put({"type": "session.input_transcript.delta", "delta": "It's booked. Thank you.", "start_ms": 100, "end_ms": 500})
     await conn.events.put({"type": "session.output_transcript.delta", "delta": "Thank you, goodbye.", "start_ms": 600, "end_ms": 900})
-    await conn.events.put({"type": "session.output_audio.delta", "delta": AUDIO})
-    await asyncio.wait_for(task, 3)
+    await conn.events.put({"type": "session.output_audio.delta", "delta": SPEECH})
+
+    async def keep_streaming_silence():  # What the real model does between utterances.
+        while True:
+            await conn.events.put({"type": "session.output_audio.delta", "delta": AUDIO})
+            await asyncio.sleep(.05)
+    silence = asyncio.create_task(keep_streaming_silence())
+    await asyncio.wait_for(task, 5)
+    silence.cancel()
     saved = isolated_calls.get_call(runtime.row.id)
     assert saved.end_reason == "assistant_finished"
     assert saved.usage["completion"][-1]["source"] == "supervisor"

@@ -17,6 +17,10 @@ uv run pytest
 # Run a single test file
 uv run pytest tests/test_endpoints.py
 
+# Simulated calls against an LLM business (spends OpenAI tokens, never dials)
+uv run python -m evals.text_sim            # -k filter, -n runs, -v transcripts, --model
+uv run python -m evals.live_smoke          # real voice model over a fake Twilio socket
+
 # Type check
 uv run mypy src/
 
@@ -48,47 +52,43 @@ This is a voice-call scheduling agent. An MCP client (e.g., Claude) uses the MCP
 **Call flow:**
 1. MCP client calls `discuss_call` → the planner re-plans from the whole dialogue each turn and returns a reply, open items (`resolver`: `client` may look it up, `owner` must be asked) and `ready`. Repeat with the same `request_id` and answers until ready (capped by `PLANNING_MAX_TURNS`)
 2. MCP client calls `place_call` with the owner-authorized identity field names → server code checks no required item is open, Twilio initiates the outbound call
-3. Twilio connects the call to a WebSocket → `TwilioHandler` bridges Twilio audio (PCMU 8kHz) to OpenAI Realtime API
-4. After call ends, `post_call` agent runs (non-realtime): summarizes transcript, creates Google Calendar event, appends to memory log, marks request `completed`
-5. MCP client calls `get_call_outcome` which blocks with SSE keepalive until status is `completed`
+3. Twilio connects the call to `/media-stream/{call_id}` → `LiveCall` bridges Twilio audio (PCMU 8kHz) to an OpenAI GPT-Live session, which delegates tools to a backend Responses model
+4. After the call ends, a durable worker runs `finalize`: it extracts a `CallOutcome` from the transcript, then code writes the Google Calendar event and marks the call `completed`. Failures retry
+5. MCP client calls `get_call_outcome`, which blocks with progress keepalives until the status is terminal
 
-**Key constraint:** Only the post-call agent may write to persistent state (calendar, memory). The realtime agent is ephemeral — it reads memory/calendar on startup but must not write, since the call can end abruptly before a tool call completes.
+**Key constraint:** Only post-call finalization may write the calendar and call summaries. The live call can end abruptly, so its tools only read (availability, call history, authorized identity fields) or request a hangup.
 
 **ASGI composition** (`src/app.py`): FastAPI (`src/server.py`) and FastMCP (`src/mcp_server.py`) are mounted as a single ASGI app. The `StreamableHTTPSessionManager` requires an explicit `run()` context before requests arrive — Starlette does not propagate lifespan to mounted sub-apps, so `app.py` starts the session manager as an asyncio background task in FastAPI's startup handler. The MCP endpoint is at `/mcp/` (trailing slash required; `/mcp` returns a 307).
 
-**Agent prompts** are YAML templates under `src/agent_factory/*/prompts/`. Outgoing call prompts are keyed by scenario (e.g., `doctor_appointment`, `restaurant_reservation`). User PII from `user_info.yaml.enc` is decrypted at runtime and injected into prompts as template variables (`{name}`, `{age}`, `{date_of_birth}`, `{ssn_last_four}`, `{additional_context}`).
+**Prompts:** `TASK_POLICY` in `src/policy.py` is shared by planning, the voice model, its backend, the completion check and finalization, so an edit there changes all five. Role-specific instructions sit beside their code. Run `evals.text_sim` before and after any prompt change, and add a rule only when a scenario fails repeatedly.
 
-**Persistence** (`src/persistence.py`): SQLModel + SQLite. Single `Request` table tracks MCP call lifecycle. `src/tools/memory.py` is a separate append-only SQLite log of call outcomes, loaded into realtime agent context on each call.
+**Identity fields:** values from `user_info.yaml.enc` are never put in prompts or returned to MCP clients, who see only field names. The backend reads one with `get_identity_field`, and only if the owner authorized that field for that call (`src/privacy.py`).
 
-**Audio bridge** (`src/twilio_handler.py`): Handles the WebSocket from Twilio, converts audio, manages playback tracking (mark → bytes), runs three concurrent asyncio tasks (realtime events, Twilio messages, end-call watcher), and captures a full transcript on hangup.
+**Persistence** (`src/persistence.py`): SQLModel + SQLite. `CallRecord` holds the brief, lifecycle status, encrypted transcript and outcome. `history()` serves past summaries to later calls.
+
+**Live audio** (`src/live.py`): GPT-Live streams audio continuously and pads with silence, so use `audible()` rather than the arrival of audio to decide whether the agent is speaking.
 
 ## Project Structure Hints
 
-- `src/agent_factory/realtime/agent.py` — factory for incoming vs. outgoing realtime agents; `_PHONE_PERSONA` block (lines 19–44) contains shared behavioral rules injected into every call
-- `src/agent_factory/post_call/agent.py` — non-realtime agent; tools are `create_calendar_event`, `add_memory`, `get_current_time` (no read-only tools; it only writes)
-- `src/mcp_server.py` — the three MCP tools exposed to external clients
-- `src/twilio_handler.py` — core real-time orchestration; most complexity lives here
-- `src/tools/user_info.py` — PII encryption (PBKDF2-SHA256, 600k iterations) and template variable substitution
+- `src/mcp_server.py` — the three MCP tools; `src/call_service.py` — planning turns, placement and Twilio lifecycle
+- `src/preparation.py` — the planner; `src/domain.py` — contracts shared by everything
+- `src/live.py` — the call itself; `src/call_tools.py` — tools available during it; `src/completion.py` — decides when it is over
+- `src/finalization.py` — outcome extraction, calendar write, recovery worker
+- `evals/` — `scenarios.py` (businesses with hidden facts, scored in code), `text_sim.py`, `live_smoke.py`, `sandbox.py` (synthetic owner). Results go to `data/evals/`
 
 ## Adding a New Outgoing Call Scenario
 
-Create `src/agent_factory/realtime/prompts/outgoing/<scenario_key>.yaml`:
+Create `src/scenarios/<scenario_key>.yaml`:
 
 ```yaml
-name: "Human-Readable Name"
-description: "One-line description shown to the discuss_call planner for scenario selection"
+name: Human-readable name
+description: One line the planner uses to choose this scenario.
 required_context:
-  - "What additional info the agent needs before calling"
-voice: cedar  # optional; omit to use default
-instructions: |
-  You are {name}, calling to ...
-
-  {additional_context}
-
-  Once confirmed and goodbyes exchanged, call end_call.
+  - What the planner may need to know before calling
+instructions: Guidance for the planner. It reaches the phone agent only through the brief.
 ```
 
-The file stem becomes the scenario key (e.g., `restaurant_reservation.yaml` → key `restaurant_reservation`). The `discuss_call` planner sees `description` and `required_context` when choosing a scenario. Template variables `{name}`, `{age}`, `{date_of_birth}`, `{ssn_last_four}` are always available; `{additional_context}` carries user-supplied answers from the MCP workflow.
+The file stem is the scenario key. Add a matching business to `evals/scenarios.py`.
 
 ## Local MCP Override
 

@@ -6,12 +6,14 @@ Requires OPENAI_API_KEY (secrets.env is supported); normal pytest never calls a 
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 import time
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
@@ -22,6 +24,10 @@ load_dotenv(ROOT / "secrets.env")
 from src import completion, preparation, privacy, persistence as db, finalization
 from src.domain import CallBrief, RecipientContext
 from src.tools import google_calendar
+
+
+_soon = datetime.now(ZoneInfo("America/New_York")).replace(hour=15, minute=0, second=0, microsecond=0) + timedelta(days=14)
+VISIT = _soon + timedelta(days=(1 - _soon.weekday()) % 7)  # Always a future Tuesday.
 
 
 def fragments(turns):
@@ -39,12 +45,12 @@ async def main():
     brief = CallBrief(goal="Schedule an established patient's requested follow-up with Dr. Example.",
         constraints=["Use calendar availability during the call; any free weekday business-hours slot is acceptable."],
         success_criteria="The office confirms the appointment.", recipient_context=context)
-    booked = [("user", "Tuesday September 22, 2026 at 3 PM is booked. We'll email the paperwork."),
+    booked = [("user", f"{VISIT:%A %B %-d, %Y} at 3 PM is booked. We'll email the paperwork."),
               ("assistant", "Thank you, we're all set. Goodbye."), ("user", "Goodbye.")]
     cases = [
         ("complete_without_optional_logistics", booked, True),
         ("greeting_does_not_restart_completed_task", booked + [("user", "Hello?"), ("assistant", "Hi, I'm calling to schedule your appointment."), ("user", "Didn't we already do that?"), ("assistant", "Yes, all set. Goodbye.")], True),
-        ("correction_reopens_work", booked + [("user", "Wait, I made a mistake. It needs to be September 29 instead. Is that okay?")], False),
+        ("correction_reopens_work", booked + [("user", f"Wait, I made a mistake. It needs to be {VISIT + timedelta(days=7):%B %-d} instead. Is that okay?")], False),
         ("hold_is_not_completion", [("user", "I'll transfer you to scheduling. Goodbye for now, please stay on the line."), ("assistant", "Sure, I'll hold.")], False),
         ("offer_is_not_booking", [("user", "Would Tuesday at 3 PM work?"), ("assistant", "Let me check the calendar.")], False),
         ("unfinished_utterance_is_not_completion", booked[:-1] + [("user", "Yes, but before you go I need to")], False),
@@ -83,8 +89,8 @@ async def main():
         entry = (saved.outcome or {}).get("calendar_event") or {}
         passed = (saved.status == "completed" and saved.calendar_status == "disabled"
             and entry.get("end_is_estimated") is True
-            and entry.get("start") == "2026-09-22T15:00:00-04:00"
-            and entry.get("end") == "2026-09-22T16:00:00-04:00"
+            and entry.get("start") == VISIT.isoformat()
+            and entry.get("end") == (VISIT + timedelta(hours=1)).isoformat()
             and not saved.outcome.get("unresolved"))
         print(json.dumps({"case": "optional_details_do_not_block_calendar_hold", "passed": passed,
                          "outcome": saved.outcome, "calendar_status": saved.calendar_status}), flush=True)

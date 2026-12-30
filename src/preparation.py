@@ -27,7 +27,7 @@ def openai_client() -> AsyncOpenAI:
 async def extract(contract: type[T], instructions: str, data: dict, *, role: str) -> T:
     async with openai_client() as client:
         result = await client.responses.parse(
-            model=os.getenv(f"{role}_MODEL", "gpt-5.6-terra"),
+            model=os.getenv(f"{role}_MODEL", "gpt-6.1-terra"),
             instructions=instructions, input=json.dumps(data), text_format=contract, store=False,
             reasoning={"effort": "low"} if role == "COMPLETION" else None,
         )

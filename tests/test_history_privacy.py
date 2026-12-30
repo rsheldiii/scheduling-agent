@@ -79,7 +79,7 @@ def test_no_private_values_in_startup(isolated_calls):
     config = session_config(row)
     text = json.dumps(config)
     assert "9876" not in text and "1990-01-02" not in text
-    assert config["model"] == "gpt-live-1"
+    assert config["model"] == "gpt-live-1.2"
     assert {t["name"] for t in config["delegation"]["responses"]["tools"]} == {
         "check_availability", "recall_calls", "get_identity_field", "request_end_call"}
 
