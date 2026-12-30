@@ -29,3 +29,6 @@ credentials.json
 
 # Durable call data and local database backups
 data/
+
+# Encrypted, but it is still the owner's identity data. Mount it; never commit it.
+user_info.yaml.enc
