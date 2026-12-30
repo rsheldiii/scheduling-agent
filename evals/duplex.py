@@ -81,6 +81,10 @@ class Line:
             wait = max(0, self.started + self.ends["agent"] - time.monotonic())
             asyncio.get_running_loop().call_later(wait, self.inbound.put_nowait, event)
 
+        elif event["event"] == "dtmf":
+            await self.business.session.instructions.append(event_id=f"keys{time.monotonic()}", delegation_id=None,
+                content=f"[The caller pressed {event['dtmf']['digits']} on their keypad.] Carry on from there.")
+
     async def listen_to_business(self) -> None:
         async for event in self.business:
             if event.type == "session.output_audio.delta":

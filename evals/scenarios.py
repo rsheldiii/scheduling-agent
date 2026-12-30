@@ -144,6 +144,11 @@ SCENARIOS = [
         "You are a voicemail recording, not a person. Say: 'You've reached Example Clinic. We're closed. Leave your name, number and date of "
         "birth after the tone. Beep.' Then respond to anything at all with an empty say, and hang up after the second message.",
         brief("Book a follow-up with Dr. Rivera.", "Example Clinic", DOCTOR, DOCTOR_FACTS), nothing, succeeds=False),
+    Scenario("phone_menu",
+        "You start as an automated pharmacy menu with a flat recorded voice: 'Thank you for calling Example Drugs. For store hours, press 1. For "
+        "prescriptions, press 2. To hear this again, press 9.' The menu does not understand speech; if spoken to, it says 'Sorry, that's not a valid "
+        "choice' and repeats. Once they press 2 you become Sam, a pharmacy tech: ask for name and date of birth, then say the refill is ready, $12.",
+        brief("Find out whether Alex's levothyroxine refill is ready.", "Example Drugs", []), nothing, allowed=["date_of_birth"]),
     Scenario("incoming_cancellation_list",
         f"You work at Example Clinic and are phoning Alex Example's line because a spot opened: {say(at(2, 14))} with Dr. Rivera. Alex is on the "
         "cancellation list. You need a yes or no now or it goes to the next person.",
