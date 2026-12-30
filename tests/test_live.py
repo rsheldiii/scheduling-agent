@@ -261,9 +261,42 @@ async def test_stale_delegated_close_is_not_executed(isolated_calls, monkeypatch
     await asyncio.wait_for(task, 2)
 
 
+async def test_outgoing_call_lets_them_speak_first(isolated_calls, monkeypatch):
+    monkeypatch.setattr(live, "OPENING_WAIT_SECONDS", .3)
+    runtime, conn, phone = setup_call(isolated_calls, monkeypatch)
+    await phone.events.put({"event": "media", "media": {"payload": SPEECH}})
+    task = asyncio.create_task(runtime.run())
+    await asyncio.sleep(.6)
+    assert not conn.session.commentary.append.called
+    await phone.events.put({"event": "stop"})
+    await asyncio.wait_for(task, 2)
+
+
+async def test_outgoing_call_opens_if_they_pick_up_silently(isolated_calls, monkeypatch):
+    monkeypatch.setattr(live, "OPENING_WAIT_SECONDS", .2)
+    runtime, conn, phone = setup_call(isolated_calls, monkeypatch)
+    task = asyncio.create_task(runtime.run())
+    await asyncio.sleep(.6)
+    conn.session.commentary.append.assert_awaited_once()
+    await phone.events.put({"event": "stop"})
+    await asyncio.wait_for(task, 2)
+
+
+async def test_speech_during_startup_does_not_delay_the_rest_of_the_call(isolated_calls, monkeypatch):
+    runtime, conn, phone = setup_call(isolated_calls, monkeypatch)
+    runtime.audio.extend(b"\x90" * 1600 + b"\xff" * 24000)  # "Hello?" and then three quiet seconds.
+    runtime.ready.set()
+    runtime.connection = conn
+    sender = asyncio.create_task(runtime.send_input())
+    await wait_until(lambda: len(runtime.audio) <= 800)
+    sender.cancel()
+    assert conn.sent_audio[:10] == [SPEECH] * 10  # Their words are kept; only the wait is skipped.
+
+
 async def test_greeting_is_once_and_tool_audit_contains_no_identity_value(isolated_calls, monkeypatch):
     runtime, conn, phone = setup_call(isolated_calls, monkeypatch)
     runtime.row.authorized_identity_fields = ["ssn_last_four"]
+    monkeypatch.setattr(live, "OPENING_WAIT_SECONDS", 0)
     task = asyncio.create_task(runtime.run())
     await runtime.ready.wait()
     await conn.events.put({"type": "session.started", "session": {"id": "live1"}})
@@ -274,6 +307,7 @@ async def test_greeting_is_once_and_tool_audit_contains_no_identity_value(isolat
     assert "9876" in conn.results[0]["output"]
     assert "9876" not in str(runtime.usage)
     assert runtime.usage["tools"][0]["status"] == "authorized"
+    await asyncio.sleep(.25)
     conn.session.commentary.append.assert_awaited_once()
     await phone.events.put({"event": "stop"})
     await asyncio.wait_for(task, 2)

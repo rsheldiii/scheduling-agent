@@ -19,7 +19,12 @@ from .preparation import openai_client
 from .privacy import encrypt_evidence, profile_metadata
 from .voices import DEFAULT_VOICE
 from .completion import assess_completion
+from .domain import CallBrief
 from .policy import TASK_POLICY
+from .voice import voice_instructions
+
+
+OPENING_WAIT_SECONDS = 4
 
 
 def audible(audio: bytes) -> bool:
@@ -36,18 +41,11 @@ def session_config(row: db.CallRecord) -> SessionConfigParam:
                                           incoming=row.direction == "incoming", exclude=row.id)}
     return cast(SessionConfigParam, {
         "model": os.getenv("LIVE_MODEL", "gpt-live-1.2"), "store": False,
+        # The default waits almost two seconds, which on a phone sounds like a bad line.
+        "speech_eagerness": os.getenv("LIVE_EAGERNESS", "high"),
         "audio": {"format": {"type": "audio/pcmu", "rate": 8000},
                   "output": {"voice": row.voice or os.getenv("LIVE_VOICE", DEFAULT_VOICE)}},
-        "instructions": TASK_POLICY + "You are the owner's AI phone assistant. Be brief and natural. Listen while speaking; "
-            "respond to interruptions and corrections. Introduce yourself honestly as the owner's AI assistant once at the beginning, including on voicemail. "
-            "This is one continuous call; a later hello is not a new call and does not restart the task. "
-            "Keep track of what has already been agreed. Use the supplied brief for known facts and answers. Delegate factual lookups, "
-            "identity requests, scheduling decisions and ending the call to the backend. Do not invent tool "
-            "results or claim an appointment is confirmed before the other party agrees. Sensitive values "
-            "are available only through the backend. When the task is complete, delegate a request to end "
-            "the call and say goodbye once. Do not wait for calendar persistence or start new work. " + json.dumps({"brief": row.brief,
-                                                                       "owner": context["owner"],
-                                                                       "direction": row.direction}),
+        "instructions": voice_instructions(context["owner"], CallBrief.model_validate(row.brief), row.direction, row.caller_name),
         "delegation": {"type": "responses", "responses": {
             "model": os.getenv("DELEGATION_MODEL", "gpt-6.1-terra"),
             "parallel_tool_calls": False, "tools": tool_schemas(),
@@ -64,7 +62,8 @@ def session_config(row: db.CallRecord) -> SessionConfigParam:
                 "times from the recipient context and calendar tool; verbal timezone or duration confirmation "
                 "is not a prerequisite. The calendar hold is an estimate, not confirmed appointment duration. A later worker records "
                 "confirmed details. If blocked, take a message or explain that the owner must follow up. "
-                "When done, request_end_call and direct the voice assistant to say goodbye. "
+                "Answer with the bare fact or decision the voice needs, in a few plain words, not a script. "
+                "The voice handles goodbyes; use request_end_call only if asked to hang up. "
                 "Use current conversation corrections over earlier assumptions. Context: " + json.dumps(context),
         }},
     })
@@ -84,6 +83,8 @@ class LiveCall:
         self.pending_marks: dict[str, int] = {}
         self.unplayed: set[str] = set()  # Marks of audible speech the caller has not heard yet.
         self.serial = 0
+        self.heard = False  # The other party has made a sound.
+        self.greeted = False
         self.responses: dict[tuple[str, str], list[dict]] = {}
         self.active_responses: dict[str, str] = {}
         self.finished_responses: set[tuple[str, str]] = set()
@@ -194,6 +195,7 @@ class LiveCall:
                 if len(self.audio) + len(payload) > 40000:
                     self.fail("input_audio_overflow")
                     return
+                self.heard = self.heard or audible(payload)
                 self.audio.extend(payload)
             elif kind == "mark":
                 self.pending_marks.pop(event["mark"]["name"], None)
@@ -208,6 +210,10 @@ class LiveCall:
         while not self.done.is_set():
             # 160 PCMU bytes = 20 ms at 8 kHz. Silence keeps Live's clock moving,
             # including when Twilio supplies no speech packets. Never burst backlog.
+            # Speech that arrived while the session was starting would otherwise leave us
+            # hearing everything late for the whole call, so catch up by skipping silence.
+            while len(self.audio) > 800 and not audible(bytes(self.audio[:160])):
+                del self.audio[:160]
             chunk = bytes(self.audio[:160])
             del self.audio[:160]
             await self.connection.session.input_audio.append(
@@ -236,9 +242,8 @@ class LiveCall:
                     continue
                 db.update_call(self.row.id, live_session_id=event["session"]["id"])
                 self.ready.set()
-                await self.connection.session.commentary.append(
-                    content="Open this call once with a brief introduction as the owner's AI assistant and the call's purpose.",
-                    delegation_id=None, event_id="greeting")
+                if self.row.direction == "incoming":
+                    await self.greet()
             elif kind == "session.output_audio.delta":
                 self.serial += 1
                 if audible(base64.b64decode(event["delta"])):
@@ -269,6 +274,12 @@ class LiveCall:
             elif kind == "error":
                 self.fail("live_protocol_error")
         self.fail("live_socket_closed")
+
+    async def greet(self) -> None:
+        if not self.greeted:
+            self.greeted = True
+            await self.connection.session.commentary.append(
+                content="Open the call now, the way your instructions describe.", delegation_id=None, event_id="greeting")
 
     def handle_response(self, envelope: dict) -> None:
         event, delegation = envelope["event"], envelope["delegation_id"]
@@ -371,6 +382,8 @@ class LiveCall:
                 self.fail("live_start_timeout")
             if now - started > float(os.getenv("MAX_CALL_DURATION_SECONDS", "600")):
                 self.fail("duration_limit")
+            if self.ready.is_set() and not self.heard and now - started > OPENING_WAIT_SECONDS:
+                await self.greet()  # They picked up without a word.
             closing = self.close_requested
             if closing is not None:
                 if not self.close_after_existing_output and not self.closing_instruction_sent and self.last_output <= closing:

@@ -19,6 +19,7 @@ atexit.register(_directory.cleanup)
 os.environ.update(DATA_DIR=_directory.name, USER_INFO_SECRET="synthetic-evaluation-only",
                   DEFAULT_TIMEZONE="America/New_York")
 
+from evals import budget  # noqa: E402
 from src import call_tools, live, persistence as db  # noqa: E402
 from src.tools import google_calendar, user_info  # noqa: E402
 
@@ -48,6 +49,7 @@ def _no_history(**kwargs: object) -> list:
 
 
 def install() -> None:
+    budget.install()
     google_calendar.enabled = lambda: False
     call_tools.check_availability = _availability
     call_tools.history = _no_history  # Runs must not learn from each other.

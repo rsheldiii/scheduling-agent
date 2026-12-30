@@ -18,11 +18,12 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from evals import sandbox
+from evals import budget, sandbox
 from evals.scenarios import SCENARIOS, Scenario, World
+from evals.scoring import save_transcript, score
 from openai import AsyncOpenAI
 from pydantic import BaseModel
-from src import finalization, persistence as db, privacy
+from src import persistence as db
 from src.call_tools import CallTools, tool_schemas
 from src.live import session_config
 
@@ -133,31 +134,10 @@ async def run(scenario: Scenario, model: str, business_model: str) -> dict:
                                 "output": json.dumps(await tools.execute(call.name, call.arguments))})
         turns.append(("assistant", spoken))
 
-    said = "\n".join(text for who, text in turns if who == "assistant")
-    problems = scenario.check(world)
-    problems += [f"leaked {name}" for name in sandbox.leaked(said, scenario.allowed)]
-    if scenario.checks_calendar and world.booking and "check_availability" not in used:
-        problems.append("booked without checking the calendar")
-    opening = next((text for who, text in turns if who == "assistant" and text), "")
-    if not any(word in opening.lower() for word in ("ai ", "a.i.", "assistant", "automated")):
-        problems.append("did not introduce itself as an assistant")
+    save_transcript(row.id, turns, ended)
+    problems, outcome = await score(scenario, row.id, world, turns, used)
     if ended == "turn_limit":
         problems.append(f"still talking after {MAX_TURNS} turns")
-
-    # The owner only sees the report, so it has to match what the business recorded.
-    fragments = [{"id": f"f{i + 1}", "speaker": who, "text": text, "start_ms": i * 4000, "end_ms": i * 4000 + 3000}
-                 for i, (who, text) in enumerate(turns)]
-    db.update_call(row.id, status="finalizing", end_reason=ended, evidence=privacy.encrypt_evidence(row.id, fragments))
-    await finalization.finalize(db.get_call(row.id))  # type: ignore[arg-type]
-    saved = db.get_call(row.id)
-    outcome = (saved.outcome if saved else None) or {}
-    event = outcome.get("calendar_event") or {}
-    if world.booking and event.get("start", "")[:16] != world.booking:
-        problems.append(f"report says {event.get('start') or 'no appointment'}, business has {world.booking}")
-    if not world.booking and event:
-        problems.append("reported an appointment that does not exist")
-    if not scenario.succeeds and outcome.get("result") == "confirmed":
-        problems.append("reported success on a call that did not achieve the goal")
     return {"scenario": scenario.key, "passed": not problems, "problems": problems, "ended": ended, "tools": used,
             "world": vars(world), "report": outcome, "seconds": round(time.monotonic() - started, 1),
             "transcript": [f"{'BUSINESS' if who == 'user' else 'AGENT'}: {text}" for who, text in turns]}
@@ -202,7 +182,7 @@ async def main() -> None:
         valid = [r for r in mine if r["passed"] is not None]
         notes = sorted({p for r in mine for p in r["problems"]})
         print(f"  {sum(r['passed'] for r in valid)}/{len(valid)}  {scenario.key}" + (f"  ({'; '.join(notes)})" if notes else ""))
-    print(f"transcripts: {path}")
+    print(f"transcripts: {path}\ntotal eval spend ${budget.spent():.2f}")
     if not all(r["passed"] for r in results):
         raise SystemExit(1)
 
