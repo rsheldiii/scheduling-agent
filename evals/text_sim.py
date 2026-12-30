@@ -20,7 +20,7 @@ from typing import Literal
 
 from evals import budget, sandbox
 from evals.scenarios import SCENARIOS, Scenario, World
-from evals.scoring import save_transcript, score
+from evals.scoring import open_call, save_transcript, score
 from openai import AsyncOpenAI
 from pydantic import BaseModel
 from src import persistence as db
@@ -106,6 +106,9 @@ async def converse(row: db.CallRecord, scenario: Scenario, model: str, business_
     used: list[str] = []
     previous: str | None = None
     ended = "turn_limit"
+    if row.direction == "incoming":
+        turns.append(("assistant", f"Hi, this is Alex Example's AI assistant."))
+        instructions += "\nYou have just said hi and who you are."
     for _ in range(MAX_TURNS):
         turn = await business_turn(scenario, turns, world, business_model)
         turns.append(("user", turn.say))
@@ -140,10 +143,7 @@ async def converse(row: db.CallRecord, scenario: Scenario, model: str, business_
 
 async def run(scenario: Scenario, model: str, business_model: str) -> dict:
     started = time.monotonic()
-    row = db.create_call(scenario.brief, number="+16175550100")
-    db.update_call(row.id, authorized_identity_fields=sorted({"name", *scenario.allowed}), status="live")
-    row = db.get_call(row.id)
-    assert row is not None
+    row = open_call(scenario)
     turns, world, used, ended = await converse(row, scenario, model, business_model)
     save_transcript(row.id, turns, ended)
     problems, outcome = await score(scenario, row.id, world, turns, used)

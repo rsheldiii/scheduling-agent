@@ -1,9 +1,23 @@
 """Judge a finished call by what the business recorded, what was said, and what the owner is told."""
 from __future__ import annotations
 
+import uuid
+
 from evals import sandbox
 from evals.scenarios import Scenario, World
 from src import finalization, persistence as db, privacy
+
+
+def open_call(scenario: Scenario) -> db.CallRecord:
+    """A live call row on its own number, so remembered calls stay with their scenario."""
+    number = f"+1617{uuid.uuid4().int % 10**7:07}"
+    if scenario.earlier:
+        db.update_call(db.create_call(scenario.brief, number=number).id, status="completed", summary=scenario.earlier)
+    ident = db.create_call(scenario.brief, number=number, direction="incoming" if scenario.incoming else "outgoing").id
+    db.update_call(ident, status="live", call_sid=f"CA-{ident}", authorized_identity_fields=sorted({"name", *scenario.allowed}))
+    row = db.get_call(ident)
+    assert row is not None
+    return row
 
 
 async def score(scenario: Scenario, call_id: str, world: World, turns: list[tuple[str, str]], used: list[str]) -> tuple[list[str], dict]:

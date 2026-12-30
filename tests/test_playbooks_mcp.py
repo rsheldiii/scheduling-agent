@@ -98,3 +98,13 @@ def test_mcp_mount_lifespan_and_auth(isolated_calls):
     # filter so all other resource/coroutine warnings remain test failures.
     import gc
     gc.collect()
+
+
+async def test_messages_taken_on_the_owners_line_can_be_read_back(isolated_calls):
+    from src.call_service import incoming_brief
+    row = isolated_calls.create_call(incoming_brief(), direction="incoming", number="+14155551234", caller_name="JORDAN")
+    isolated_calls.update_call(row.id, status="completed", summary="Jordan moved board games to Saturday.")
+    service.prepare_call("other")  # A plan that was never placed is not a call.
+    calls = await mcp_server.recent_calls()
+    assert [(c["caller_id"], c["summary"]) for c in calls] == [("JORDAN", "Jordan moved board games to Saturday.")]
+    assert len(await mcp_server.recent_calls(incoming_only=False)) == 1

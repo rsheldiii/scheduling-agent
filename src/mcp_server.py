@@ -23,7 +23,8 @@ def _build_transport_security() -> TransportSecuritySettings:
 
 mcp = FastMCP("scheduling-agent", streamable_http_path="/", transport_security=_build_transport_security(),
     instructions="""Makes phone calls for the owner. For each call: prepare_call for the playbook, ask the owner once for
-whatever is missing, place_call, then get_call_outcome and tell them how it went. Never invent answers or assume consent.""")
+whatever is missing, place_call, then get_call_outcome and tell them how it went. It also answers
+the owner's line; recent_calls has the messages. Never invent answers or assume consent.""")
 
 
 async def _ask_owner(ctx: Context | None, message: str, fields: dict[str, tuple[type, str]]) -> tuple[str, dict]:
@@ -82,6 +83,18 @@ async def place_call(request_id: str, to: str, business: str, goal: str, facts: 
         if action == "accept":
             wanted = [f for f in wanted if data.get(f)]
     return await service.place_call(request_id, to, brief, wanted, voice)
+
+
+@mcp.tool()
+async def recent_calls(incoming_only: bool = True, limit: int = 10) -> list[dict]:
+    """Calls the agent answered on the owner's line, newest first: who rang, what they wanted, and any message.
+
+    Use this when the owner asks what they missed or whether someone called back. incoming_only=False includes calls placed.
+    """
+    return [{"request_id": r.id, "date": r.created_at, "direction": r.direction, "number": r.counterparty_number,
+             "caller_id": r.caller_name, "status": r.status, "summary": r.summary,
+             "unresolved": (r.outcome or {}).get("unresolved", []), "calendar_status": r.calendar_status}
+            for r in service.db.recent(max(1, min(limit, 50)), incoming_only)]
 
 
 @mcp.tool()

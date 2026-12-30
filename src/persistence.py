@@ -167,6 +167,13 @@ def calls_in(*statuses: str) -> list[CallRecord]:
         return list(session.exec(select(CallRecord).where(CallRecord.status.in_(statuses))))  # type: ignore[attr-defined]
 
 
+def recent(limit: int, incoming_only: bool) -> list[CallRecord]:
+    stmt = select(CallRecord).where(CallRecord.direction.in_(["incoming"] if incoming_only else ["incoming", "outgoing"]),  # type: ignore[attr-defined]
+                                    CallRecord.status != "awaiting_info")
+    with Session(_get_engine()) as session:
+        return list(session.exec(stmt.order_by(col(CallRecord.created_at).desc()).limit(limit)))
+
+
 def history(*, number: str | None, query: str = "", limit: int = 5,
             incoming: bool = False, exclude: str | None = None) -> list[dict[str, Any]]:
     """Prefer exact-number matches; unknown callers never share a null bucket.

@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from twilio.request_validator import RequestValidator
 
 from . import persistence as db
-from .call_service import config, media_twiml, place_call, require_call, provider_status
+from .call_service import config, incoming_brief, media_twiml, place_call, require_call, provider_status
 from .domain import CallBrief, incoming_number, phone_number
 from .live import LiveCall
 from .playbooks import playbooks
@@ -21,7 +21,6 @@ from .rate_limit import _check_incoming_rate_limit
 from .auth import _validate_bearer_token
 from .caller_id import _sanitize_caller_name
 from .voices import is_valid_voice, list_voices
-from .scheduling_context import recipient_context
 
 app = FastAPI()
 
@@ -101,9 +100,7 @@ async def incoming_call(request: Request) -> PlainTextResponse:
         if not config()["domain"]:
             raise HTTPException(503, "DOMAIN is required")
         try:
-            row = db.create_call(CallBrief(goal="Answer the incoming call, establish its purpose and take a message or help with scheduling.",
-                                          recipient_context=recipient_context(),
-                                          calendar_hold_minutes=int(os.getenv("CALENDAR_HOLD_MINUTES", "60"))),
+            row = db.create_call(incoming_brief(),
                                  direction="incoming", number=number, call_sid=sid,
                                  caller_name=_sanitize_caller_name(str(form.get("CallerName", ""))))
         except IntegrityError:

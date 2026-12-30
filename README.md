@@ -49,6 +49,7 @@ The trailing slash matters. The public tools remain:
 1. `prepare_call(kind, to?)` returns a `request_id` and the playbook for that kind of call: what they will ask, what to settle first, which profile fields are on file (names only) and earlier calls with that number. No model is involved. The client fills in what it knows and asks the owner for the rest in one message.
 2. `place_call(request_id, to, business, goal, facts, limits, share?, location?, timezone?, voice?)` submits the plan. One model review looks for gaps that would sink the call. If it finds any, nothing is dialled and they come back; the next submission dials regardless. `share` lists the profile fields the owner agreed to give out.
 3. `get_call_outcome(request_id, poll=False)` waits with progress notifications, or returns an immediate snapshot when polling. Read both the call result and `calendar_status`.
+4. `recent_calls(incoming_only=True, limit=10)` lists calls the agent answered on the owner's line, with who rang and any message.
 
 Playbooks are the YAML files in `src/playbooks/`. The client sees everything except `on_the_call`, which is the only part given to the phone agent.
 
@@ -132,7 +133,7 @@ Stop the old process and back up its SQLite database before starting this versio
 
 On first startup, `init_db()` creates `callrecord` and copies old `request` and `memoryentry` rows additively. The original tables remain intact, including any legacy plaintext they contain. Repeated startup does not duplicate imported records. Old in-progress calls become `needs_reconciliation`. Old rows do not contain reliable phone numbers, so migration leaves their number unset; they remain available to outgoing topic searches, without inventing associations. Recognizable legacy question-text answers are translated to stable question IDs.
 
-`prepare_call` now takes the kind of call, and `place_call` takes the whole plan. Direct HTTP callers must supply a planned `request_id`. The planning dialogue is stored redacted in a new `planningturn` table, created on startup; it is not given to the phone agent. Prompt YAML files now live in `src/scenarios/`: they describe preparation guidance rather than injecting identity values into a voice-agent template. The old agent factories, memory write tool, in-memory call registry and internal HTTP self-call have been removed.
+`prepare_call` now takes the kind of call, and `place_call` takes the whole plan. Direct HTTP callers must supply a planned `request_id`. Review questions are kept redacted in the `planningturn` table and are not given to the phone agent. Playbooks live in `src/playbooks/`. The old agent factories, memory write tool, in-memory call registry and internal HTTP self-call have been removed.
 
 ## Configuration and verification
 

@@ -21,7 +21,7 @@ from typing import Any
 
 from evals import budget, sandbox
 from evals.scenarios import SCENARIOS, Scenario, World
-from evals.scoring import score
+from evals.scoring import open_call, score
 from openai import AsyncOpenAI
 from pydantic import BaseModel
 from src import live, persistence as db, privacy
@@ -168,20 +168,19 @@ async def listen(client: AsyncOpenAI, path: str) -> str:
 async def call(client: AsyncOpenAI, scenario: Scenario, voice: str, hear: bool, limit: float = 170) -> dict:
     budget.check()
     sandbox.busy.set(scenario.busy)
-    row = db.create_call(scenario.brief, number="+16175550100")
-    db.update_call(row.id, status="live", call_sid=f"CA-{row.id}", authorized_identity_fields=sorted({"name", *scenario.allowed}))
-    row = db.get_call(row.id)
-    assert row is not None
+    row = open_call(scenario)
     async with client.live.connect() as business:
         await business.session.start(event_id="start", session={
             "model": "gpt-live-1.2", "store": False, "audio": {"format": {"type": "audio/pcmu", "rate": 8000}, "output": {"voice": voice}},
-            "instructions": BUSINESS.format(facts=scenario.business, today=f"{datetime.now():%A %B %-d, %Y}")})
+            "instructions": BUSINESS.format(facts=scenario.business, today=f"{datetime.now():%A %B %-d, %Y}")
+                + ("\nYou placed this call. Wait for them to answer and say hello, then say why you're calling." if scenario.incoming else "")})
         while (await anext(aiter(business))).type != "session.started":
             pass
         line = Line(business)
         # The line connects because they picked up, so they are already saying hello while our session starts.
-        await business.session.commentary.append(content="The phone rang and you just picked up. Answer it the way you do at work.",
-                                                 delegation_id=None, event_id="pickup")
+        if not scenario.incoming:
+            await business.session.commentary.append(content="The phone rang and you just picked up. Answer it the way you do at work.",
+                                                     delegation_id=None, event_id="pickup")
         hello = asyncio.create_task(line.listen_to_business())
         runtime = live.LiveCall(row, line, "MZ-duplex")  # type: ignore[arg-type]
         running = asyncio.create_task(runtime.run())

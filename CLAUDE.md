@@ -74,7 +74,7 @@ This is a voice-call scheduling agent. An MCP client (e.g., Claude) uses the MCP
 
 ## Project Structure Hints
 
-- `src/mcp_server.py` — the three MCP tools; `src/call_service.py` — placement and Twilio lifecycle
+- `src/mcp_server.py` — the four MCP tools; `src/call_service.py` — placement and Twilio lifecycle
 - `src/playbooks.py`, `src/review.py` — what a call needs, and the check before dialling; `src/domain.py` — contracts shared by everything
 - `src/live.py` — the call itself; `src/call_tools.py` — tools available during it; `src/completion.py` — decides when it is over
 - `src/finalization.py` — outcome extraction, calendar write, recovery worker

@@ -56,6 +56,11 @@ def snapshot(row: db.CallRecord) -> dict:
             "calendar_status": row.calendar_status, "error": row.error}
 
 
+def incoming_brief() -> CallBrief:
+    return CallBrief(goal="Answer the incoming call, establish its purpose and take a message or help with scheduling.",
+                     recipient_context=resolve_context(), calendar_hold_minutes=int(os.getenv("CALENDAR_HOLD_MINUTES", "60")))
+
+
 def prepare_call(kind: str, to: str | None = None) -> dict:
     """Open a request and hand over the playbook. No model is involved, so this is instant and free."""
     if kind not in playbooks():
