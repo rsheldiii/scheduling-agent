@@ -18,6 +18,7 @@ from .playbooks import playbooks
 from .privacy import disclosure_fields, evidence_cipher, profile_metadata, redact_data
 from .review import review
 from .secrets import get_secret
+from .telemetry import event, failure
 from .voices import DEFAULT_VOICE, is_valid_voice
 from .scheduling_context import recipient_context as resolve_context, today
 
@@ -68,6 +69,7 @@ def prepare_call(kind: str, to: str | None = None) -> dict:
     number = phone_number(to) if to else None
     book = playbooks()[kind]
     row = db.create_call(CallBrief(goal="Not yet planned."), number=number, scenario=kind)
+    event("call_prepared", row.id, kind=kind)
     on_file = [f for f in profile_metadata()["available_identity_fields"] if f != "name"]
     return {
         "request_id": row.id,
@@ -118,6 +120,7 @@ async def place_call(request_id: str, to: str, brief: CallBrief, share: list[str
         "calendar_hold_minutes": int(os.getenv("CALENDAR_HOLD_MINUTES", "60"))}))
     if not db.dialogue(row.id):
         gaps = await review(brief, playbook, share or [])
+        event("plan_reviewed", row.id, kind=row.scenario, gaps=len(gaps))
         if gaps:
             # Reviewed once only: whatever comes back next is the owner's final word.
             db.add_turn(row.id, "agent", "; ".join(g.ask for g in gaps))
@@ -142,7 +145,9 @@ async def place_call(request_id: str, to: str, brief: CallBrief, share: list[str
         # A signed callback may already have bound the SID or even ended the call.
         bind_sid(row.id, call.sid)
         db.update_call(row.id, expected=["dialing"], status="ringing")
-    except Exception:
+        event("call_dialled", row.id, kind=row.scenario)
+    except Exception as exc:
+        failure("dial", exc, row.id)
         db.update_call(row.id, expected=["dialing", "ringing"], status="needs_reconciliation",
                        error="Dial result uncertain. Check Twilio before preparing another call.")
     return snapshot(require_call(row.id))

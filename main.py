@@ -1,15 +1,12 @@
-import logging
 import os
 import sys
 
 import uvicorn
 from dotenv import load_dotenv
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-)
+from src.telemetry import configure
 
+configure()
 load_dotenv("secrets.env")
 
 if __name__ == "__main__":
@@ -30,7 +27,7 @@ if __name__ == "__main__":
         from src.app import app
 
         port = int(os.getenv("PORT", 2255))
-        uvicorn.run(app, host="0.0.0.0", port=port)
+        uvicorn.run(app, host="0.0.0.0", port=port, log_config=None)
     else:
         print(f"Unknown command: {command}")
         print("Usage: python main.py [serve|encrypt|decrypt]")

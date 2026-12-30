@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from datetime import datetime, timedelta, timezone
 
 from . import persistence as db
@@ -11,6 +10,7 @@ from .domain import CallBrief, CallOutcome
 from .review import extract
 from .privacy import decrypt_evidence, redact_data, safe_fragments
 from .tools import google_calendar as calendar
+from .telemetry import event, failure, report
 from .policy import TASK_POLICY
 
 
@@ -80,6 +80,10 @@ task unless it creates a material ambiguity requiring the owner's action.""",
             db.update_call(row.id, calendar_status="disabled")
     db.update_call(row.id, status="completed" if outcome.result != "failed" else "failed", error=None,
                    next_attempt_at=None)
+    row = db.get_call(row.id) or row
+    metrics = report(row)
+    db.update_call(row.id, usage={**row.usage, "report": metrics})
+    event("call_finished", row.id, status=row.status, result=outcome.result, calendar=row.calendar_status, **metrics)
 
 
 async def finalize_pending() -> None:
@@ -88,7 +92,8 @@ async def finalize_pending() -> None:
             continue
         try:
             await finalize(row)
-        except Exception:
+        except Exception as exc:
+            failure("finalize", exc, row.id)
             attempts = row.attempts + 1
             exhausted = attempts >= 5
             db.update_call(row.id, attempts=attempts, status="needs_reconciliation" if exhausted else "finalizing",
@@ -118,7 +123,9 @@ async def recover_calls(*, startup: bool = False) -> None:
                     continue
             db.update_call(row.id, status="finalizing", media_ended=True, ended_at=db.now(),
                            end_reason="recovered_" + provider.status)
-        except Exception:
+        except Exception as exc:
+            if row.status != "needs_reconciliation":
+                failure("recover", exc, row.id)  # Once: this row is retried every few seconds.
             db.update_call(row.id, status="needs_reconciliation", error="Provider state could not be reconciled.")
 
 
@@ -128,6 +135,6 @@ async def worker() -> None:
         try:
             await finalize_pending()
             await recover_calls()
-        except Exception:
-            logging.getLogger(__name__).error("Call worker iteration failed; will retry")
+        except Exception as exc:
+            failure("worker", exc)
         await asyncio.sleep(5)

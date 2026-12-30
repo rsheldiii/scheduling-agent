@@ -19,6 +19,7 @@ from .review import openai_client
 from .privacy import encrypt_evidence, profile_metadata
 from .scheduling_context import today
 from .voices import DEFAULT_VOICE
+from .telemetry import failure
 from .completion import assess_completion
 from .domain import CallBrief
 from .policy import TASK_POLICY
@@ -31,6 +32,11 @@ OPENING_WAIT_SECONDS = 4
 def audible(audio: bytes) -> bool:
     """Live streams continuously, padding with silence, so arriving audio is not evidence of speech."""
     return any(~byte & 0x7F > 0x10 for byte in audio)
+
+
+def loud(audio: bytes) -> bool:
+    """Speech rather than the hiss of a phone line, for timing replies."""
+    return any(~byte & 0x7F > 0x30 for byte in audio)
 
 
 def session_config(row: db.CallRecord) -> SessionConfigParam:
@@ -80,7 +86,7 @@ class LiveCall:
         self.output: asyncio.Queue[tuple[str, str]] = asyncio.Queue(maxsize=100)
         self.batches: asyncio.Queue[list[dict]] = asyncio.Queue(maxsize=16)
         self.fragments: list[dict] = []
-        self.usage: dict[str, Any] = {"final_confirmed": False, "backend": {}, "tools": [], "completion": []}
+        self.usage: dict[str, Any] = {"final_confirmed": False, "backend": {}, "tools": [], "completion": [], "replies_ms": []}
         self.pending_marks: dict[str, int] = {}
         self.unplayed: set[str] = set()  # Marks of audible speech the caller has not heard yet.
         self.serial = 0
@@ -98,6 +104,9 @@ class LiveCall:
         self.last_transcript = 0.0
         self.tool_running = False
         self.reason = "transport_closed"
+        self.started = time.monotonic()
+        self.last_heard = 0.0
+        self.last_spoke = 0.0
         self.revision = 0
         self.tools = CallTools(row, self.request_close, self.press_keys)
         self.connection: Any = None
@@ -116,6 +125,15 @@ class LiveCall:
         self.last_output = time.monotonic()
         self.output.put_nowait(("", digits))
 
+    def time_reply(self) -> None:
+        """Note how long they waited, if we are starting to speak after they did. Transcript timestamps are too coarse for this."""
+        spoke, self.last_spoke = self.last_spoke, time.monotonic()
+        if self.last_heard > spoke and self.last_spoke - spoke > .6:
+            self.usage["replies_ms"].append(round((self.last_spoke - self.last_heard) * 1000))
+
+    def elapsed_ms(self) -> int:
+        return round((time.monotonic() - self.started) * 1000)
+
     def fail(self, reason: str) -> None:
         if not self.done.is_set():
             self.reason = reason
@@ -127,8 +145,8 @@ class LiveCall:
                 await coroutine()
             except asyncio.CancelledError:
                 raise
-            except Exception:
-                # Never log provider exception strings: they can contain transcripts/tool arguments.
+            except Exception as exc:
+                failure(name, exc, self.row.id)
                 self.fail(name + "_failed")
         self.tasks.append(asyncio.create_task(guarded(), name=name))
 
@@ -155,9 +173,10 @@ class LiveCall:
                 try:
                     await connection.session.close(event_id="close")
                     await asyncio.wait_for(self.closed.wait(), float(os.getenv("LIVE_CLOSE_TIMEOUT_SECONDS", "15")))
-                except Exception:
-                    pass  # Persist the last usage snapshot as unconfirmed.
+                except Exception as exc:
+                    failure("live_close", exc, self.row.id)  # Persist the last usage snapshot as unconfirmed.
         except Exception as exc:
+            failure("live_transport", exc, self.row.id)
             self.usage["transport_error_type"] = type(exc).__name__
             status = getattr(exc, "status_code", None)
             if isinstance(status, int):
@@ -177,7 +196,8 @@ class LiveCall:
             self.hangup_attempted = True
             try:
                 await asyncio.wait_for(hangup(self.row.call_sid), 10)
-            except Exception:
+            except Exception as exc:
+                failure("hangup", exc, self.row.id)
                 self.usage["hangup_unconfirmed"] = True
 
     async def save_evidence(self) -> None:
@@ -202,6 +222,8 @@ class LiveCall:
                     self.fail("input_audio_overflow")
                     return
                 self.heard = self.heard or audible(payload)
+                if loud(payload):
+                    self.last_heard = time.monotonic()
                 self.audio.extend(payload)
             elif kind == "mark":
                 self.pending_marks.pop(event["mark"]["name"], None)
@@ -252,12 +274,15 @@ class LiveCall:
                     continue
                 db.update_call(self.row.id, live_session_id=event["session"]["id"])
                 self.ready.set()
+                self.usage["ready_ms"] = self.elapsed_ms()
                 if self.row.direction == "incoming":
                     await self.greet()
             elif kind == "session.output_audio.delta":
                 self.serial += 1
                 if audible(base64.b64decode(event["delta"])):
+                    self.time_reply()
                     self.last_output = time.monotonic()
+                    self.usage.setdefault("first_speech_ms", self.elapsed_ms())
                     self.unplayed.add(str(self.serial))
                 self.output.put_nowait((str(self.serial), event["delta"]))
             elif kind in {"session.input_transcript.delta", "session.output_transcript.delta"}:
@@ -338,7 +363,8 @@ class LiveCall:
                         result = {"status": "not_executed", "reason": "Caller spoke since the close decision; reassess the current exchange."}
                     else:
                         result = await asyncio.wait_for(self.tools.execute(call["name"], call["arguments"]), 12)
-                except Exception:
+                except Exception as exc:
+                    failure("tool_" + call["name"], exc, self.row.id)
                     result = {"status": "unavailable", "reason": "Tool failed or timed out; do not assume success"}
                 finally:
                     self.tool_running = False
@@ -373,7 +399,8 @@ class LiveCall:
             next_check = now + 3
             try:
                 decision = await asyncio.wait_for(assess_completion(self.row.brief, list(self.fragments)), 8)
-            except Exception:
+            except Exception as exc:
+                failure("completion_check", exc, self.row.id)
                 # A failed check must not end a live conversation or block either audio path.
                 checked = 0
                 self.usage["completion_check_failures"] = self.usage.get("completion_check_failures", 0) + 1

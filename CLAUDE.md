@@ -70,11 +70,13 @@ This is a voice-call scheduling agent. An MCP client (e.g., Claude) uses the MCP
 
 **Persistence** (`src/persistence.py`): SQLModel + SQLite. `CallRecord` holds the brief, lifecycle status, encrypted transcript and outcome. `history()` serves past summaries to later calls.
 
+**Telemetry** (`src/telemetry.py`): logs are JSON lines on stdout. `event()` marks call milestones and `failure()` records an error's type and line, never its message. Each finished call logs `call_finished` and keeps the same report in `CallRecord.usage["report"]`, which the `call_metrics` MCP tool reads. No numbers, transcripts or tool arguments. Every broad `except` on the call path must call `failure()`.
+
 **Live audio** (`src/live.py`): GPT-Live streams audio continuously and pads with silence, so use `audible()` rather than the arrival of audio to decide whether the agent is speaking.
 
 ## Project Structure Hints
 
-- `src/mcp_server.py` — the four MCP tools; `src/call_service.py` — placement and Twilio lifecycle
+- `src/mcp_server.py` — the five MCP tools; `src/call_service.py` — placement and Twilio lifecycle
 - `src/playbooks.py`, `src/review.py` — what a call needs, and the check before dialling; `src/domain.py` — contracts shared by everything
 - `src/live.py` — the call itself; `src/call_tools.py` — tools available during it; `src/completion.py` — decides when it is over
 - `src/finalization.py` — outcome extraction, calendar write, recovery worker

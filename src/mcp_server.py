@@ -1,4 +1,4 @@
-"""Three owner-facing tools: get the playbook, place the call, wait for the outcome."""
+"""Owner-facing tools: get the playbook, place the call, wait for the outcome, and look back at past calls."""
 from __future__ import annotations
 
 import asyncio
@@ -95,6 +95,17 @@ async def recent_calls(incoming_only: bool = True, limit: int = 10) -> list[dict
              "caller_id": r.caller_name, "status": r.status, "summary": r.summary,
              "unresolved": (r.outcome or {}).get("unresolved", []), "calendar_status": r.calendar_status}
             for r in service.db.recent(max(1, min(limit, 50)), incoming_only)]
+
+
+@mcp.tool()
+async def call_metrics(limit: int = 20) -> list[dict]:
+    """How recent calls performed, for debugging the phone agent: reply delays, time to first word, lookups, how each ended.
+
+    No transcripts or numbers. Not for telling the owner what a call was about; use get_call_outcome or recent_calls.
+    """
+    return [{"request_id": r.id, "date": r.created_at, "status": r.status, "result": (r.outcome or {}).get("result"),
+             "error": r.error, **(r.usage or {}).get("report", {"end_reason": r.end_reason})}
+            for r in service.db.recent(max(1, min(limit, 100)), incoming_only=False)]
 
 
 @mcp.tool()

@@ -20,6 +20,7 @@ from .privacy import evidence_cipher
 from .rate_limit import _check_incoming_rate_limit
 from .auth import _validate_bearer_token
 from .caller_id import _sanitize_caller_name
+from .telemetry import event as log_event, failure
 from .voices import is_valid_voice, list_voices
 
 app = FastAPI()
@@ -107,6 +108,7 @@ async def incoming_call(request: Request) -> PlainTextResponse:
             row = db.by_sid(sid)
         assert row is not None
         db.update_call(row.id, authorized_identity_fields=["name"])
+        log_event("call_received", row.id)
     evidence_cipher(row.id)
     return PlainTextResponse(media_twiml(row), media_type="text/xml")
 
@@ -117,6 +119,7 @@ async def call_status(call_id: str, request: Request) -> PlainTextResponse:
     sid = str(form.get("CallSid", ""))
     if not sid:
         raise HTTPException(400, "CallSid required")
+    log_event("provider_status", call_id, status=str(form.get("CallStatus", "")))
     try:
         provider_status(call_id, sid, str(form.get("CallStatus", "")))
     except ValueError as exc:
@@ -155,7 +158,8 @@ async def media_stream(websocket: WebSocket, call_id: str) -> None:
             await websocket.close(code=1008)
             return
         await LiveCall(require_call(row.id), websocket, start["streamSid"]).run()
-    except Exception:
+    except Exception as exc:
+        failure("media_stream", exc, call_id)
         if claimed:
             db.update_call(call_id, status="needs_reconciliation", media_ended=True,
                            error="Media session failed; saved evidence retained.")
