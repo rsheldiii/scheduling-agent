@@ -26,3 +26,6 @@ credentials.json
 
 # .mcp.json
 .mcp.json
+
+# Durable call data and local database backups
+data/

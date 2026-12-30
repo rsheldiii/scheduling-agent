@@ -1,24 +1,24 @@
 [project]
 name = "scheduling-agent"
 version = "0.1.0"
-description = "Agentic appointment-scheduling app connecting OpenAI Realtime API to phone calls via Twilio"
+description = "Scheduling assistant connecting OpenAI Live with Twilio and MCP"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "cryptography>=44.0",
     "fastapi>=0.116.1",
     "httpx>=0.28.0",
-    "mcp>=1.0.0",
+    "mcp>=1.27.2,<2",
     "sqlmodel>=0.0.21",
-    "openai-agents>=0.9.2",
     "python-dotenv>=1.1.1",
     "pyyaml>=6.0",
     "twilio>=9.0.0",
-    "slowapi>=0.1.9",
     "uvicorn[standard]>=0.35.0",
     "websockets>=15.0.1",
     "google-api-python-client>=2.0",
     "google-auth>=2.0",
+    "openai[realtime]>=3.13.0,<4",
+    "python-multipart>=0.0.20",
 ]
 
 [dependency-groups]
@@ -45,10 +45,8 @@ check_untyped_defs = true
 
 [[tool.mypy.overrides]]
 module = [
-    "agents.*",
     "twilio.*",
     "googleapiclient.*",
     "google.*",
-    "slowapi.*",
 ]
 ignore_missing_imports = true

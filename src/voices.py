@@ -1,7 +1,7 @@
-"""Available OpenAI Realtime API voices.
+"""Available OpenAI Live API voices.
 
 The Realtime API does not expose a dynamic endpoint for listing voices, so we
-maintain the canonical set here.  Last updated for gpt-realtime-2.
+maintain the built-in set from the OpenAI 3.13 Live schema here.
 """
 
 from __future__ import annotations
@@ -17,6 +17,10 @@ VOICES: dict[str, str] = {
     "sage": "Calm and thoughtful",
     "shimmer": "Light and energetic",
     "verse": "Rich and articulate",
+    **{name: "Live voice" for name in (
+        "beacon", "bossa", "cinder", "delta", "gleam", "meridian", "quartz",
+        "ripple", "stone", "tempo", "vesper", "willow",
+    )},
 }
 
 DEFAULT_VOICE = "cedar"

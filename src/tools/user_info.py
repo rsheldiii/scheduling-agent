@@ -16,7 +16,7 @@ from ..secrets import get_secret
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _PLAINTEXT_PATH = _PROJECT_ROOT / "user_info.yaml"
-_ENCRYPTED_PATH = _PROJECT_ROOT / "user_info.yaml.enc"
+_ENCRYPTED_PATH = Path(os.getenv("USER_INFO_PATH", str(_PROJECT_ROOT / "user_info.yaml.enc")))
 _ENV_VAR = "USER_INFO_SECRET"
 _PBKDF2_ITERATIONS = 600_000
 

@@ -1,0 +1,6 @@
+name: Game invitation
+description: Invite someone to play Super Smash Bros.
+required_context:
+  - Who to invite
+  - When and where to play
+instructions: Convey the invitation and report the recipient's answer without inventing logistics.

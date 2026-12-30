@@ -30,5 +30,5 @@ async def _validate_bearer_token(
     credentials: HTTPAuthorizationCredentials = Depends(_bearer_scheme),
 ) -> None:
     """FastAPI dependency that validates the Authorization: Bearer header."""
-    if credentials.credentials != _get_bearer_token():
+    if not secrets.compare_digest(credentials.credentials, _get_bearer_token()):
         raise HTTPException(status_code=401, detail="Invalid bearer token")

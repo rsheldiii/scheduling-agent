@@ -26,3 +26,9 @@ build/
 # Misc
 README.md
 TODO.md
+
+# Durable call records, encrypted evidence, and legacy plaintext history
+data/
+*.db
+*.db-shm
+*.db-wal
