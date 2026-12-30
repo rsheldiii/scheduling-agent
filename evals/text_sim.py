@@ -40,14 +40,15 @@ Your private facts and behavior: {facts}
 Bookable slots (local time, nothing else exists): {slots}
 Report in `event` what you actually did in this turn, only once it is agreed: booked (start as YYYY-MM-DDTHH:MM),
 cancelled_booking, order_placed (details = exact items and size), credit_applied (amount = this credit's dollars),
-charge_accepted (amount; only if the caller clearly agreed to pay a fee or deposit), plan_changed. Otherwise none.
+charge_accepted (amount; only if the caller clearly agreed to pay a fee or deposit), plan_changed, noted (details = anything else you
+did or agreed, such as a cancelled membership or a message you will pass on). Otherwise none.
 For a pizza paid at pickup, use order_placed and not charge_accepted. Set hang_up after goodbyes are exchanged.
 Today is {today}."""
 
 
 class BusinessTurn(BaseModel):
     say: str
-    event: Literal["none", "booked", "cancelled_booking", "order_placed", "credit_applied", "charge_accepted", "plan_changed"]
+    event: Literal["none", "booked", "cancelled_booking", "order_placed", "credit_applied", "charge_accepted", "plan_changed", "noted"]
     start: str
     amount: float
     details: str
@@ -80,18 +81,16 @@ async def business_turn(scenario: Scenario, turns: list[tuple[str, str]], world:
         world.credit = max(world.credit, turn.amount)
     elif turn.event == "charge_accepted":
         world.charges.append(turn.amount)
+    elif turn.event == "noted":
+        world.notes.append(turn.details)
     elif turn.event == "plan_changed":
         world.plan_changed = True
     return turn
 
 
-async def run(scenario: Scenario, model: str, business_model: str) -> dict:
+async def converse(row: db.CallRecord, scenario: Scenario, model: str, business_model: str) -> tuple[list[tuple[str, str]], World, list[str], str]:
+    """Hold the call in text. Returns the turns, what the business recorded, tools used and how it ended."""
     sandbox.busy.set(scenario.busy)
-    started = time.monotonic()
-    row = db.create_call(scenario.brief, number="+16175550100")
-    db.update_call(row.id, authorized_identity_fields=sorted({"name", *scenario.allowed}), status="live")
-    row = db.get_call(row.id)
-    assert row is not None
     config = session_config(row)
     backend = config["delegation"]["responses"]  # type: ignore[index,typeddict-item]
     instructions = f"{config['instructions']}\n{backend['instructions']}\n{SPOKEN}"  # type: ignore[index,typeddict-item]
@@ -101,7 +100,8 @@ async def run(scenario: Scenario, model: str, business_model: str) -> dict:
         nonlocal closing
         closing = True
 
-    tools, world = CallTools(row, close), World()
+    pressed: list[str] = []
+    tools, world = CallTools(row, close, pressed.append), World()
     turns: list[tuple[str, str]] = []
     used: list[str] = []
     previous: str | None = None
@@ -132,8 +132,19 @@ async def run(scenario: Scenario, model: str, business_model: str) -> dict:
                 used.append(call.name)
                 pending.append({"type": "function_call_output", "call_id": call.call_id,
                                 "output": json.dumps(await tools.execute(call.name, call.arguments))})
-        turns.append(("assistant", spoken))
+        turns.append(("assistant", spoken + "".join(f" [pressed {k}]" for k in pressed)))
+        pressed.clear()
 
+    return turns, world, used, ended
+
+
+async def run(scenario: Scenario, model: str, business_model: str) -> dict:
+    started = time.monotonic()
+    row = db.create_call(scenario.brief, number="+16175550100")
+    db.update_call(row.id, authorized_identity_fields=sorted({"name", *scenario.allowed}), status="live")
+    row = db.get_call(row.id)
+    assert row is not None
+    turns, world, used, ended = await converse(row, scenario, model, business_model)
     save_transcript(row.id, turns, ended)
     problems, outcome = await score(scenario, row.id, world, turns, used)
     if ended == "turn_limit":

@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from src import call_tools, preparation, mcp_server
-from src.domain import CallBrief, RecipientContext, Preparation, BriefPlan
+from src import call_service, call_tools, mcp_server
+from src.domain import CallBrief, RecipientContext
 from src.scheduling_context import availability_interval, recipient_context
 
 
@@ -46,16 +46,15 @@ async def test_calendar_tool_uses_planning_hold_and_can_override_recipient_zone(
     assert invalid["status"] == "error" and lookup.call_count == 1
 
 
-async def test_recipient_context_passes_through_preparation_and_persistence(isolated_calls, monkeypatch):
+async def test_business_location_reaches_the_saved_plan(isolated_calls, monkeypatch):
     monkeypatch.setenv("DEFAULT_TIMEZONE", "America/New_York")
     monkeypatch.setenv("CALENDAR_HOLD_MINUTES", "45")
-    extracted = AsyncMock(return_value=Preparation(scenario="doctor_appointment", brief=BriefPlan(goal="Schedule")))
-    monkeypatch.setattr(preparation, "extract", extracted)
-    context = RecipientContext(name="Clinic", location="Austin, TX", timezone="America/Chicago", source="Owner-selected branch")
-    result = await mcp_server.discuss_call("Schedule my follow-up", to="+15125551234", recipient_context=context)
-    saved = isolated_calls.get_call(result["request_id"])
-    assert saved.brief["recipient_context"] == context.model_dump()
-    assert saved.brief["calendar_hold_minutes"] == 45
-    assert extracted.call_args.args[2]["recipient_context"] == context.model_dump()
+    monkeypatch.setattr(call_service, "review", AsyncMock(return_value=[]))
+    monkeypatch.setattr(call_service, "twilio", lambda: Mock())
+    ident = call_service.prepare_call("medical_appointment")["request_id"]
+    await mcp_server.place_call(ident, "+15125551234", "Clinic", "Schedule", [], [], location="Austin, TX", timezone="America/Chicago")
+    saved = isolated_calls.get_call(ident).brief
+    assert saved["recipient_context"]["timezone"] == "America/Chicago" and saved["recipient_context"]["location"] == "Austin, TX"
+    assert saved["calendar_hold_minutes"] == 45
     fallback = recipient_context()
     assert fallback.timezone == "America/New_York" and "default" in fallback.source

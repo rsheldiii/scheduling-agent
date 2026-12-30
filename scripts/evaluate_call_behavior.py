@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 load_dotenv(ROOT / "secrets.env")
 
-from src import completion, preparation, privacy, persistence as db, finalization
+from src import completion, privacy, review, persistence as db, finalization
+from src.playbooks import playbooks
 from src.domain import CallBrief, RecipientContext
 from src.tools import google_calendar
 
@@ -39,8 +40,7 @@ def fragments(turns):
 async def main():
     privacy.load_public_user_info = lambda: {"name": "Alex Example"}
     privacy.load_sensitive_user_info = lambda: {}
-    preparation.profile_metadata = lambda: {"name": "Alex Example", "available_identity_fields": ["name", "date_of_birth"]}
-    preparation.history = lambda **kwargs: []
+    review.profile_metadata = lambda: {"name": "Alex Example", "available_identity_fields": ["name", "date_of_birth"]}
     context = RecipientContext(name="Example Clinic", location="Boston, MA", timezone="America/New_York", source="Synthetic owner context")
     brief = CallBrief(goal="Schedule an established patient's requested follow-up with Dr. Example.",
         constraints=["Use calendar availability during the call; any free weekday business-hours slot is acceptable."],
@@ -65,15 +65,11 @@ async def main():
             print(json.dumps({"case": name, "passed": passed, "should_close": result.should_close, "latency_seconds": seconds}), flush=True)
             return passed
     results = await asyncio.gather(*(evaluate(*case) for case in cases))
-    plan = await preparation.prepare([{"role": "client", "text":
-        "Schedule the established patient's endocrinology follow-up requested by Dr. Example. "
-        "Use my calendar during the call; any free weekday 9 AM–5 PM appointment is fine. "
-        "The Example Clinic and branch are in the supplied context. I authorize name and date_of_birth "
-        "for identity verification. Book an appointment, without any additional service requests."}],
-        "+16175550100", context)
-    passed = not plan.brief.questions
-    print(json.dumps({"case": "fully_specified_preparation", "passed": passed,
-        "questions": [q.model_dump() for q in plan.brief.questions], "constraints": plan.brief.constraints}), flush=True)
+    plan = CallBrief(goal="Book Alex's six-month thyroid follow-up with Dr. Example.", recipient="Example Clinic",
+        facts=["Established patient."], constraints=["Any weekday 9 to 5 that fits the owner's calendar."], recipient_context=context)
+    gaps = await review.review(plan, playbooks()["medical_appointment"], ["date_of_birth"])
+    passed = not gaps
+    print(json.dumps({"case": "complete_plan_has_no_gaps", "passed": passed, "gaps": [g.model_dump() for g in gaps]}), flush=True)
     results.append(passed)
     with tempfile.TemporaryDirectory(prefix="scheduling-behavior-eval-") as directory:
         os.environ["DATA_DIR"] = directory

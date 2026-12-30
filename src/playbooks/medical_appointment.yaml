@@ -1,0 +1,14 @@
+name: Medical, dental or vet appointment
+description: Book, move or cancel a visit with a doctor, dentist, therapist, vet or similar.
+they_will_ask:
+  - Reason for the visit, in a few words
+  - Patient's name and date of birth, sometimes phone number or insurance
+  - New or existing patient
+  - Whether an offered time works
+settle_first:
+  - The reason for the visit, always. A named doctor is not a reason.
+  - Rough timing. How soon, and any times of day to avoid beyond what's on the calendar.
+  - Whether date of birth may be shared. Not needed for a vet.
+  - When moving a visit, the current date and time.
+usually_shared: [date_of_birth]
+on_the_call: Let the office run its normal process. If the first time offered doesn't fit, ask what else they have. When moving a visit, keep the old one until the new one is settled.

@@ -29,17 +29,14 @@ class Contract(BaseModel):
 
 
 class Question(Contract):
-    id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
-    text: str = Field(min_length=1)
-    required: bool = True
-    # "client" items are public or lookup-able facts the MCP client may resolve
-    # with its own tools; "owner" items need the human's decision or consent.
-    resolver: Literal["owner", "client"] = "owner"
-    why: str = ""
+    """Only in plans saved before playbooks; new plans put answers in facts."""
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    text: str
 
 
 class RecipientContext(Contract):
-    """Optional public logistics resolved by the owner-facing MCP client."""
+    """Public logistics supplied by the owner's assistant."""
     name: str = ""
     location: str = ""
     timezone: str = ""
@@ -55,39 +52,19 @@ class RecipientContext(Contract):
         return self
 
 
-class BriefPlan(Contract):
+class CallBrief(Contract):
+    model_config = ConfigDict(extra="ignore")  # Older saved plans have more fields.
     goal: str = Field(min_length=1)
     recipient: str = ""
     facts: list[str] = Field(default_factory=list, max_length=30)
     constraints: list[str] = Field(default_factory=list, max_length=20)
-    fallback: str = "Do not invent missing facts or accept terms outside the user's constraints. Report unresolved questions."
-    success_criteria: str = "Establish and confirm the outcome with the other party."
-    questions: list[Question] = Field(default_factory=list, max_length=30)
-    history_call_ids: list[str] = Field(default_factory=list)
-    # Profile field NAMES the recipient is likely to require. Never a grant.
-    identity_fields: list[str] = Field(default_factory=list, max_length=20)
-
-    @model_validator(mode="after")
-    def unique_questions(self) -> BriefPlan:
-        ids = [q.id for q in self.questions]
-        if len(ids) != len(set(ids)):
-            raise ValueError("Question IDs must be unique")
-        return self
-
-
-class CallBrief(BriefPlan):
+    approach: str = ""  # How this kind of call is best handled, from its playbook.
+    fallback: str = "Leave open what you can't settle, and find out what would settle it."
+    success_criteria: str = "The other party confirms the outcome."
+    questions: list[Question] = Field(default_factory=list)
     answers: dict[str, str] = Field(default_factory=dict)
     recipient_context: RecipientContext = Field(default_factory=RecipientContext)
     calendar_hold_minutes: int = Field(default=60, ge=5, le=480)
-
-    def missing_questions(self) -> list[Question]:
-        return [q for q in self.questions if q.required and not self.answers.get(q.id, "").strip()]
-
-
-class Preparation(Contract):
-    scenario: str
-    brief: BriefPlan
-    reply: str = ""  # short message to the MCP client about the next step
 
 
 class TranscriptFragment(Contract):

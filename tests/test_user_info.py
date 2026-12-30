@@ -1,4 +1,4 @@
-"""Tests for src.tools.user_info — encryption, decryption, tiered loading; and src.prompts — render_template."""
+"""Tests for src.tools.user_info — encryption, decryption, tiered loading."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import pytest
 import yaml
 
 import src.tools.user_info as ui_module
-from src.prompts import render_template
 from src.tools.user_info import (
     decrypt_and_load,
     encrypt_file,
@@ -25,32 +24,6 @@ def _clear_cache():
     yield
     ui_module._cached_public = None
     ui_module._cached_sensitive = None
-
-
-# -------------------------------------------------------------------------
-# render_template
-# -------------------------------------------------------------------------
-
-class TestRenderTemplate:
-    def test_basic_substitution(self):
-        assert render_template("Hello {name}!", {"name": "Alice"}) == "Hello Alice!"
-
-    def test_multiple_substitutions(self):
-        result = render_template("{name} is {age} years old", {"name": "Bob", "age": "30"})
-        assert result == "Bob is 30 years old"
-
-    def test_unknown_keys_left_as_is(self):
-        assert render_template("Hi {name}, your {unknown} is ready", {"name": "Carol"}) == \
-            "Hi Carol, your {unknown} is ready"
-
-    def test_empty_user_info(self):
-        assert render_template("Hello {name}!", {}) == "Hello {name}!"
-
-    def test_no_placeholders(self):
-        assert render_template("No placeholders here.", {"name": "X"}) == "No placeholders here."
-
-    def test_braces_without_word_chars_preserved(self):
-        assert render_template("JSON: {}", {}) == "JSON: {}"
 
 
 # -------------------------------------------------------------------------

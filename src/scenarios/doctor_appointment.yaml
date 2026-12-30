@@ -1,7 +1,0 @@
-name: Doctor appointment
-description: Book or ask about a medical appointment.
-required_context:
-  - Appointment purpose and practice or branch only if ambiguous
-  - Acceptable scheduling constraints, which may defer to calendar availability
-  - Existing or new patient and preferred clinician, if relevant
-instructions: Establish the owner's scheduling decision and acceptable alternatives. Identify needed profile field names without including their values. Let the office follow its normal scheduling process. Completion is the agreed appointment or a useful next step, not a filled checklist. Record volunteered logistics; only clarify details that materially affect the owner's request.

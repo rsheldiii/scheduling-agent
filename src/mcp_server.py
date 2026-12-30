@@ -1,4 +1,4 @@
-"""Three owner-facing tools: talk the call through, place it, wait for the outcome."""
+"""Three owner-facing tools: get the playbook, place the call, wait for the outcome."""
 from __future__ import annotations
 
 import asyncio
@@ -10,6 +10,7 @@ from pydantic import Field, create_model
 
 from . import call_service as service
 from .domain import CallBrief, RecipientContext
+from .playbooks import playbooks
 
 
 def _build_transport_security() -> TransportSecuritySettings:
@@ -21,16 +22,15 @@ def _build_transport_security() -> TransportSecuritySettings:
 
 
 mcp = FastMCP("scheduling-agent", streamable_http_path="/", transport_security=_build_transport_security(),
-    instructions="""Phone calls on the owner's behalf. Describe the task to discuss_call and follow the
-next_step it returns; keep talking to the same request_id until ready is true, then place_call, then
-get_call_outcome. Never invent answers or infer the owner's consent.""")
+    instructions="""Makes phone calls for the owner. For each call: prepare_call for the playbook, ask the owner once for
+whatever is missing, place_call, then get_call_outcome and tell them how it went. Never invent answers or assume consent.""")
 
 
 async def _ask_owner(ctx: Context | None, message: str, fields: dict[str, tuple[type, str]]) -> tuple[str, dict]:
     """Put a flat form to the human through the client, bypassing the client model.
 
-    Returns ("unsupported", {}) when the client cannot elicit, so callers fall
-    back to the open-items path. Form mode never carries secret values.
+    Returns ("unsupported", {}) when the client cannot elicit, so callers
+    rely on the client asking. Form mode never carries secret values.
     """
     if ctx is None or not fields:
         return "unsupported", {}
@@ -46,56 +46,50 @@ async def _ask_owner(ctx: Context | None, message: str, fields: dict[str, tuple[
     return result.action, data
 
 
-@mcp.tool()
-async def discuss_call(message: str, request_id: str | None = None, to: str | None = None,
-                       recipient_context: RecipientContext | None = None,
-                       answers: dict[str, str] | None = None, ctx: Context = None) -> dict:  # type: ignore[assignment]
-    """Plan a phone call with the owner's calling agent, one turn at a time.
+@mcp.tool(description=f"""Start here for any phone call. Returns a request_id and what this kind of call needs settled.
 
-    First turn: say what the owner wants in message, with the E.164 number in `to` when known (prior
-    calls with that number inform the plan) and public recipient_context you have resolved. Later
-    turns: pass the same request_id with answers keyed by open item ID and anything else you learned
-    in message. The agent re-plans every turn, so an answer may open or close other items. The result
-    has reply, open_items (each with resolver: client = you may look it up, owner = ask the human; and
-    why), ready, and next_step. Never put secret identity values in message or answers.
-    """
-    state = await service.discuss_call(message, request_id, to, recipient_context, answers)
-    owner: dict[str, tuple[type, str]] = {i["id"]: (str, i["text"]) for i in state.get("open_items", []) if i["resolver"] == "owner"}
-    if owner and state.get("turns_remaining"):
-        action, data = await _ask_owner(ctx, state["reply"] or "The calling agent needs your input.", owner)
-        given = {k: v for k, v in data.items() if v.strip()}
-        if action == "accept" and given:
-            state = await service.discuss_call("", state["request_id"], answers=given)
-            state["owner_answered_directly"] = sorted(given)
-    return state
+kind is one of:
+{chr(10).join(f"- {key}: {book.description}" for key, book in playbooks().items())}
+to: the number to call in E.164 form, when known, which brings up earlier calls with them.""")
+async def prepare_call(kind: str, to: str | None = None) -> dict:
+    return service.prepare_call(kind, to)
 
 
 @mcp.tool()
-async def place_call(request_id: str, to: str, authorized_identity_fields: list[str] | None = None,
-                     voice: str | None = None, ctx: Context = None) -> dict:  # type: ignore[assignment]
-    """Place a call whose plan is ready. Dials immediately, exactly once; retries never redial.
+async def place_call(request_id: str, to: str, business: str, goal: str, facts: list[str], limits: list[str],
+                     share: list[str] | None = None, location: str = "", timezone: str = "", voice: str | None = None,
+                     ctx: Context = None) -> dict:  # type: ignore[assignment]
+    """Dial now. The phone agent knows only what you write here, so include everything relevant you know.
 
-    authorized_identity_fields: only profile field NAMES the owner agreed to share on this specific
-    call. Where the client supports it the owner is asked directly and that answer is used instead.
-    If required items are still open nothing is dialed and they are returned.
+    to: E.164. business: who is being called. goal: the result wanted, in one sentence, with full dates.
+    facts: what the agent may tell them, such as reason for the visit, party size, preferences, account digits.
+    limits: what the agent must not agree to, and the range of times or prices that is fine. Only what the owner said or
+    clearly meant. If they want it to fit their calendar, say so here.
+    share: names of on_file details the owner agreed may be given out on this call. The agent looks up the values.
+    location, timezone (IANA): of the business, if known.
+    If a gap would sink the call, nothing is dialled and the gaps come back. Repeating a placed request never redials.
     """
-    row = service.require_call(request_id)
-    brief = CallBrief.model_validate(row.brief)
-    wanted = sorted({*brief.identity_fields, *(authorized_identity_fields or [])} - {"name"})
-    if row.status == "awaiting_info" and not brief.missing_questions() and wanted:
+    brief = CallBrief(goal=goal, recipient=business, facts=facts, constraints=limits,
+                      recipient_context=RecipientContext(name=business, location=location, timezone=timezone))
+    wanted = sorted({*(share or [])} - {"name"})
+    if wanted and service.require_call(request_id).status == "awaiting_info":
         action, data = await _ask_owner(
-            ctx, f"Calling {brief.recipient or to}: {brief.goal}\nWhich details may the assistant share if asked?",
+            ctx, f"Calling {business}: {goal}\nWhich details may be given out if they ask?",
             {f: (bool, f"Share {f.replace('_', ' ')} on this call") for f in wanted})
         if action in ("decline", "cancel"):
-            return {**service.snapshot(row), "ready": True, "error": "Not placed: the owner dismissed the sharing prompt."}
+            return {**service.snapshot(service.require_call(request_id)), "status": "not_placed",
+                    "error": "The owner dismissed the sharing prompt."}
         if action == "accept":
-            authorized_identity_fields = [f for f in wanted if data.get(f)]
-    return await service.place_call(request_id, to, authorized_identity_fields, voice)
+            wanted = [f for f in wanted if data.get(f)]
+    return await service.place_call(request_id, to, brief, wanted, voice)
 
 
 @mcp.tool()
 async def get_call_outcome(request_id: str, poll: bool = False, ctx: Context = None) -> dict:  # type: ignore[assignment]
-    """Wait for outcome and calendar status with progress keepalives; poll=True returns immediately."""
+    """Wait for the call to finish and return how it went. poll=True returns the current state at once.
+
+    Tell the owner the result, plus anything in outcome.unresolved that they'd want to know or have to do. If calendar_status
+    says the event was not saved, say so."""
     elapsed = 0
     while True:
         row = service.require_call(request_id)

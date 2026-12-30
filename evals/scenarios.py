@@ -29,6 +29,7 @@ class World:
     credit: float = 0
     charges: list[float] = field(default_factory=list)
     plan_changed: bool = False
+    notes: list[str] = field(default_factory=list)
 
 
 @dataclass

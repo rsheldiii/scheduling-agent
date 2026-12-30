@@ -311,3 +311,24 @@ async def test_greeting_is_once_and_tool_audit_contains_no_identity_value(isolat
     conn.session.commentary.append.assert_awaited_once()
     await phone.events.put({"event": "stop"})
     await asyncio.wait_for(task, 2)
+
+
+async def test_key_presses_follow_speech_and_withhold_private_digits(isolated_calls, monkeypatch):
+    from src.call_tools import CallTools
+    row = isolated_calls.create_call(CallBrief(goal="Check a prescription"), number="+14155551234")
+    phone = SimpleNamespace(send_json=AsyncMock())
+    call = live.LiveCall(row, phone, "MZ1")
+    call.output.put_nowait(("1", SPEECH))
+    assert (await call.tools.execute("press_keys", '{"digits": "1w2#"}'))["status"] == "pressed"
+    task = asyncio.create_task(call.send_output())
+    await call.output.join()
+    task.cancel()
+    sent = [c.args[0] for c in phone.send_json.call_args_list]
+    assert [m["event"] for m in sent] == ["media", "mark", "dtmf"]
+    assert sent[-1] == {"event": "dtmf", "streamSid": "MZ1", "dtmf": {"digits": "1w2#"}}
+    pressed = []
+    tools = CallTools(row, lambda: None, pressed.append)
+    assert (await tools.execute("press_keys", '{"digits": "9w8w76"}'))["status"] == "not_authorized" and not pressed
+    assert (await tools.execute("press_keys", '{"digits": "call"}'))["status"] == "error"
+    row.authorized_identity_fields = ["name", "ssn_last_four"]
+    assert (await tools.execute("press_keys", '{"digits": "9876"}'))["status"] == "pressed" and pressed == ["9876"]

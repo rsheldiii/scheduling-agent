@@ -81,7 +81,7 @@ def test_no_private_values_in_startup(isolated_calls):
     assert "9876" not in text and "1990-01-02" not in text
     assert config["model"] == "gpt-live-1.2"
     assert {t["name"] for t in config["delegation"]["responses"]["tools"]} == {
-        "check_availability", "recall_calls", "get_identity_field", "request_end_call"}
+        "check_availability", "recall_calls", "get_identity_field", "press_keys", "request_end_call"}
 
 
 @pytest.mark.parametrize("parts", [["Number 98", "76."], ["Number nine eight ", "seven six."], ["Number 9-8", "-7-6."]])

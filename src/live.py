@@ -13,10 +13,11 @@ from fastapi import WebSocket
 from openai.types.live.session_config_param import SessionConfigParam
 
 from . import persistence as db
-from .call_service import hangup
+from .call_service import config, hangup
 from .call_tools import CallTools, tool_schemas
-from .preparation import openai_client
+from .review import openai_client
 from .privacy import encrypt_evidence, profile_metadata
+from .scheduling_context import today
 from .voices import DEFAULT_VOICE
 from .completion import assess_completion
 from .domain import CallBrief
@@ -33,7 +34,7 @@ def audible(audio: bytes) -> bool:
 
 
 def session_config(row: db.CallRecord) -> SessionConfigParam:
-    context = {"brief": row.brief, "direction": row.direction, "now": db.now(),
+    context = {"brief": row.brief, "direction": row.direction, "now": today(row.brief.get("recipient_context", {}).get("timezone", "")),
                "unverified_caller_label": row.caller_name,
                "owner": profile_metadata()["name"],
                "authorized_identity_fields": row.authorized_identity_fields,
@@ -45,7 +46,7 @@ def session_config(row: db.CallRecord) -> SessionConfigParam:
         "speech_eagerness": os.getenv("LIVE_EAGERNESS", "high"),
         "audio": {"format": {"type": "audio/pcmu", "rate": 8000},
                   "output": {"voice": row.voice or os.getenv("LIVE_VOICE", DEFAULT_VOICE)}},
-        "instructions": voice_instructions(context["owner"], CallBrief.model_validate(row.brief), row.direction, row.caller_name),
+        "instructions": voice_instructions(context["owner"], CallBrief.model_validate(row.brief), row.direction, row.caller_name, config()["from"]),
         "delegation": {"type": "responses", "responses": {
             "model": os.getenv("DELEGATION_MODEL", "gpt-6.1-terra"),
             "parallel_tool_calls": False, "tools": tool_schemas(),
@@ -98,7 +99,7 @@ class LiveCall:
         self.tool_running = False
         self.reason = "transport_closed"
         self.revision = 0
-        self.tools = CallTools(row, self.request_close)
+        self.tools = CallTools(row, self.request_close, self.press_keys)
         self.connection: Any = None
         self.tasks: list[asyncio.Task] = []
         self.hangup_attempted = False
@@ -109,6 +110,11 @@ class LiveCall:
             self.close_after_existing_output = farewell_spoken
             self.closing_instruction_sent = False
             self.usage["completion"].append({"source": source, "state": "closing", "at": db.now()})
+
+    def press_keys(self, digits: str) -> None:
+        """Queued behind speech, so tones and words reach the phone in the order they happened."""
+        self.last_output = time.monotonic()
+        self.output.put_nowait(("", digits))
 
     def fail(self, reason: str) -> None:
         if not self.done.is_set():
@@ -224,6 +230,10 @@ class LiveCall:
     async def send_output(self) -> None:
         while True:
             mark, payload = await self.output.get()
+            if not mark:
+                await self.ws.send_json({"event": "dtmf", "streamSid": self.stream_sid, "dtmf": {"digits": payload}})
+                self.output.task_done()
+                continue
             size = len(base64.b64decode(payload, validate=True))
             if sum(self.pending_marks.values()) + size > 64000:
                 self.fail("playback_backlog")

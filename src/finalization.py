@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from . import persistence as db
 from .call_service import PROVIDER_TERMINAL, hangup, twilio
 from .domain import CallBrief, CallOutcome
-from .preparation import extract
+from .review import extract
 from .privacy import decrypt_evidence, redact_data, safe_fragments
 from .tools import google_calendar as calendar
 from .policy import TASK_POLICY

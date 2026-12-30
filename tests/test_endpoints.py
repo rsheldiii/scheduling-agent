@@ -32,10 +32,10 @@ async def test_health_prompts_voices_and_auth(client):
 
 async def test_outgoing_requires_prepared_request_and_valid_number(client, monkeypatch):
     assert (await client.post("/outgoing-call", json={"to": "+14155551234"})).status_code == 422
-    assert (await client.post("/outgoing-call", json={"request_id": "x", "to": "abc"})).status_code == 422
+    assert (await client.post("/outgoing-call", json={"request_id": "x", "to": "abc", "brief": {"goal": "Book a table"}})).status_code == 422
     place = AsyncMock(return_value={"status": "ringing"})
     monkeypatch.setattr(server, "place_call", place)
-    assert (await client.post("/outgoing-call", json={"request_id": "x", "to": "+1 (415) 555-1234"})).status_code == 200
+    assert (await client.post("/outgoing-call", json={"request_id": "x", "to": "+1 (415) 555-1234", "brief": {"goal": "Book a table"}})).status_code == 200
     assert place.call_args.kwargs["to"] == "+14155551234"
 
 

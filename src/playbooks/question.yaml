@@ -1,0 +1,10 @@
+name: Quick question
+description: Ask about stock, price, hours, policies or the status of something.
+they_will_ask:
+  - Exactly which item or service
+  - A name, and for a pharmacy or clinic a date of birth
+settle_first:
+  - Nothing, if the question is already clear. Just call.
+  - If it's about something of the owner's, like a prescription, order or repair, what they'd look it up by. A pharmacy or clinic will want date of birth.
+usually_shared: [date_of_birth]
+on_the_call: Ask, get the specifics (price, how many, until when), say thanks and go. Being put on hold while they check is normal. Don't buy or reserve anything unless that was asked for.

@@ -43,6 +43,13 @@ def read_identity(field: str, allowed: list[str], direction: str) -> dict[str, s
     return {"status": "authorized", "field": field, "value": value}
 
 
+def withheld_digits(keys: str, allowed: list[str]) -> bool:
+    """Whether a run of keypad digits would give away a profile value that was not authorized."""
+    pressed = re.sub(r"\D", "", keys)
+    values = {field: re.sub(r"\D", "", value) for field, value in profile().items() if field not in allowed}
+    return any(len(digits) >= 4 and digits in pressed for digits in values.values())
+
+
 def redact(text: str) -> str:
     """Defense in depth for known values; not a general-purpose PII classifier.
 

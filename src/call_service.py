@@ -13,12 +13,13 @@ from twilio.http.http_client import TwilioHttpClient
 from twilio.twiml.voice_response import VoiceResponse
 
 from . import persistence as db
-from .domain import CallBrief, RecipientContext, phone_number
-from .preparation import prepare
-from .privacy import disclosure_fields, evidence_cipher, profile_metadata, redact, redact_data
+from .domain import CallBrief, phone_number
+from .playbooks import playbooks
+from .privacy import disclosure_fields, evidence_cipher, profile_metadata, redact_data
+from .review import review
 from .secrets import get_secret
 from .voices import DEFAULT_VOICE, is_valid_voice
-from .scheduling_context import recipient_context as resolve_context
+from .scheduling_context import recipient_context as resolve_context, today
 
 TERMINAL = {"completed", "failed", "needs_reconciliation", "awaiting_info"}
 PROVIDER_TERMINAL = {"completed", "busy", "no-answer", "failed", "canceled"}
@@ -55,85 +56,30 @@ def snapshot(row: db.CallRecord) -> dict:
             "calendar_status": row.calendar_status, "error": row.error}
 
 
-def planning_state(row: db.CallRecord, brief: CallBrief, reply: str = "") -> dict:
-    """What the client needs for its next step. Readiness is decided here, not by a model."""
-    missing = brief.missing_questions()
-    left = max(0, max_turns() - sum(t["role"] == "client" for t in db.dialogue(row.id)))
-    if missing:
-        step = ("Resolve the open items: look up those with resolver=client using your own tools, and ask the owner "
-                "those with resolver=owner. Never invent answers. Then call discuss_call with this request_id, the "
-                "answers keyed by item ID, and anything else you learned in message.")
-        if not left:
-            step = "This request has used its planning turns with required items still open. Start a new request stating everything known."
-    else:
-        step = ("Ready. Ask the owner which identity_fields_requested may be shared on this call, then place_call "
-                "with this request_id and number. To change the plan first, call discuss_call again.")
-    return {**snapshot(row), "reply": reply, "ready": not missing, "brief": row.brief,
-            "open_items": [q.model_dump() for q in brief.questions if not brief.answers.get(q.id, "").strip()],
-            "identity_fields_requested": brief.identity_fields,
-            "identity_fields_available": profile_metadata()["available_identity_fields"],
-            "turns_remaining": left, "next_step": step}
-
-
-def max_turns() -> int:
-    return int(os.getenv("PLANNING_MAX_TURNS", "8"))
-
-
-async def discuss_call(message: str, request_id: str | None = None, to: str | None = None,
-                       recipient_context: RecipientContext | None = None,
-                       answers: dict[str, str] | None = None) -> dict:
-    """One turn of pre-call planning. Each turn re-plans from the whole dialogue."""
-    answers = answers or {}
-    if len(message) > 12000 or any(len(v) > 6000 for v in answers.values()):
-        raise ValueError("Message or answer too long")
-    if not message.strip() and not (request_id and answers):
-        raise ValueError("Provide a message, or answers to open items of an existing request")
+def prepare_call(kind: str, to: str | None = None) -> dict:
+    """Open a request and hand over the playbook. No model is involved, so this is instant and free."""
+    if kind not in playbooks():
+        raise ValueError(f"Unknown kind of call. Use one of: {', '.join(playbooks())}")
     number = phone_number(to) if to else None
-    row: db.CallRecord | None = None
-    turns: list[dict[str, str]] = []
-    if request_id is None:
-        context = resolve_context(recipient_context)
-        current = CallBrief(goal="Not yet planned.", recipient_context=context,
-                            calendar_hold_minutes=int(os.getenv("CALENDAR_HOLD_MINUTES", "60")))
-    else:
-        row = require_call(request_id)
-        if row.direction != "outgoing" or row.status != "awaiting_info":
-            return {**snapshot(row), "ready": False, "reply": "This call has already been placed; its plan can no longer change."}
-        current = CallBrief.model_validate(row.brief)
-        if recipient_context is not None:
-            current.recipient_context = resolve_context(recipient_context)
-        context = current.recipient_context
-        number = number or row.counterparty_number
-        if set(answers) - {q.id for q in current.questions}:
-            raise ValueError("Answers must use the item IDs returned by discuss_call")
-        turns = db.dialogue(row.id)
-        if sum(t["role"] == "client" for t in turns) >= max_turns():
-            return planning_state(row, current, "Planning turn limit reached; nothing was changed.")
-    current.answers.update({k: v for k, v in answers.items() if v.strip()})
-    said = message.strip() or "Answers submitted for: " + ", ".join(sorted(answers))
-    turns.append({"role": "client", "text": said})
-    left = max_turns() - sum(t["role"] == "client" for t in turns)
-    # Plan before persisting: a failed model call must not leave a blank request
-    # that looks ready to dial, or consume one of the bounded turns.
-    result = await prepare(turns, number, context, current if row else None, left)
-    # Answers are the owner's words: keep them and the questions they answer even
-    # if the planner dropped the question after folding the answer into facts.
-    asked = {q.id for q in result.brief.questions}
-    kept = [q for q in current.questions if q.id in current.answers and q.id not in asked]
-    plan = result.brief.model_dump()
-    plan["questions"] = [q.model_dump() for q in kept] + plan["questions"][:30 - len(kept)]
-    brief = CallBrief(**plan, answers=current.answers, recipient_context=context,
-                      calendar_hold_minutes=current.calendar_hold_minutes)
-    async with _placement_lock:  # A concurrent placement sees the old plan or the new one, never a mix.
-        if row is None:
-            row = db.create_call(brief, number=number, scenario=result.scenario)
-        elif not db.update_call(row.id, expected=["awaiting_info"], brief=redact_data(brief.model_dump()),
-                                scenario=result.scenario, counterparty_number=number):
-            return {**snapshot(require_call(row.id)), "ready": False,
-                    "reply": "This call was placed while planning; its plan did not change."}
-        db.add_turn(row.id, "client", said)
-        db.add_turn(row.id, "agent", result.reply)
-    return planning_state(require_call(row.id), brief, redact(result.reply))
+    book = playbooks()[kind]
+    row = db.create_call(CallBrief(goal="Not yet planned."), number=number, scenario=kind)
+    on_file = [f for f in profile_metadata()["available_identity_fields"] if f != "name"]
+    return {
+        "request_id": row.id,
+        "now": today(),
+        "they_will_ask": book.they_will_ask,
+        "settle_first": book.settle_first,
+        "on_file": on_file,
+        "usually_shared": [f for f in book.usually_shared if f in on_file],
+        "earlier_calls": [{"date": h["date"], "summary": h["summary"]} for h in db.history(number=number, limit=3)] if number else [],
+        "next_step": (
+            "Go through settle_first one item at a time and fill in what you already know from this conversation, memory, calendar, "
+            "contacts or the web. Then ask the owner about every item still open, all in one short message, along with whether "
+            "any usually_shared details may be given out. You get one round of questions, so leave nothing for later, but skip "
+            "what you know or don't need. Use on_file details by name; never ask for their values. The phone agent gives its own "
+            "number if they need a callback, and can see the owner's calendar, so don't ask when they're free, only what they'd prefer. If nothing is missing, don't "
+            "ask anything. Then place_call."),
+    }
 
 
 def _check_placement_rate() -> None:
@@ -144,38 +90,40 @@ def _check_placement_rate() -> None:
         raise HTTPException(429, "Outgoing call rate limit exceeded")
 
 
-async def place_call(request_id: str, to: str, authorized_identity_fields: list[str] | None = None,
+async def place_call(request_id: str, to: str, brief: CallBrief, share: list[str] | None = None,
                      voice: str | None = None) -> dict:
-    """Deterministic gate: dials only a plan with no open required items, exactly once."""
+    """Dial a plan exactly once. The first submission is reviewed, and comes back undialled if a gap would sink the call."""
     number = phone_number(to)
+    row = require_call(request_id)
+    if row.direction != "outgoing" or row.status != "awaiting_info":
+        return snapshot(row)  # Retrying the same request never dials again.
+    grants = disclosure_fields(share or [], row.direction)
+    voice = (voice or os.getenv("LIVE_VOICE") or DEFAULT_VOICE).lower()
+    if not is_valid_voice(voice):
+        raise ValueError("Unknown voice; see /voices")
+    if not all(config().values()):
+        raise ValueError("Twilio credentials, PHONE_NUMBER_FROM and DOMAIN are required")
+    if not get_secret("openai_api_key", "OPENAI_API_KEY"):
+        raise ValueError("OPENAI_API_KEY is required")
+    evidence_cipher(row.id)  # Fail before dialing if evidence cannot be encrypted.
+    playbook = playbooks().get(row.scenario) or playbooks()["other"]
+    brief = CallBrief.model_validate(redact_data({
+        **brief.model_dump(), "approach": playbook.on_the_call,
+        "recipient_context": resolve_context(brief.recipient_context).model_dump(),
+        "calendar_hold_minutes": int(os.getenv("CALENDAR_HOLD_MINUTES", "60"))}))
+    if not db.dialogue(row.id):
+        gaps = await review(brief, playbook, share or [])
+        if gaps:
+            # Reviewed once only: whatever comes back next is the owner's final word.
+            db.add_turn(row.id, "agent", "; ".join(g.ask for g in gaps))
+            return {**snapshot(row), "status": "not_placed", "gaps": [g.model_dump() for g in gaps],
+                    "next_step": "Nothing was dialled. Answer these from what you know, or ask the owner in one short message, "
+                                 "then call place_call again with the same request_id and the whole plan. It will dial then, "
+                                 "even if something is still unknown."}
     async with _placement_lock:
-        row = db.get_call(request_id)
-        if row is None:
-            raise ValueError("Unknown request_id")
-        if row.status != "awaiting_info":
-            return snapshot(row)  # Retrying the same request never dials again.
-        if row.counterparty_number and row.counterparty_number != number:
-            raise ValueError("Number differs from the planned recipient; discuss_call with the new number first")
-        brief = CallBrief.model_validate(row.brief)
-        if "recipient_context" not in row.brief:
-            brief.recipient_context = resolve_context()
-        if "calendar_hold_minutes" not in row.brief:
-            brief.calendar_hold_minutes = int(os.getenv("CALENDAR_HOLD_MINUTES", "60"))
-        brief = CallBrief.model_validate(brief.model_dump())
-        if brief.missing_questions():
-            return planning_state(row, brief, "Not placed: required items are still open.")
-        grants = disclosure_fields(authorized_identity_fields or [], row.direction)
-        voice = (voice or os.getenv("LIVE_VOICE") or DEFAULT_VOICE).lower()
-        if not is_valid_voice(voice):
-            raise ValueError("Unknown voice; see /voices")
-        if not all(config().values()):
-            raise ValueError("Twilio credentials, PHONE_NUMBER_FROM and DOMAIN are required")
-        if not get_secret("openai_api_key", "OPENAI_API_KEY"):
-            raise ValueError("OPENAI_API_KEY is required")
-        evidence_cipher(row.id)  # Fail before dialing if evidence cannot be encrypted.
         _check_placement_rate()
         if not db.update_call(row.id, expected=["awaiting_info"], status="dialing", dialed_at=db.now(),
-                              brief=redact_data(brief.model_dump()), counterparty_number=number,
+                              brief=brief.model_dump(), counterparty_number=number,
                               authorized_identity_fields=grants, voice=voice):
             return snapshot(require_call(row.id))
     row = require_call(row.id)

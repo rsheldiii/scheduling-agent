@@ -15,7 +15,7 @@ from . import persistence as db
 from .call_service import config, media_twiml, place_call, require_call, provider_status
 from .domain import CallBrief, incoming_number, phone_number
 from .live import LiveCall
-from .preparation import scenarios
+from .playbooks import playbooks
 from .privacy import evidence_cipher
 from .rate_limit import _check_incoming_rate_limit
 from .auth import _validate_bearer_token
@@ -48,7 +48,8 @@ async def _validate_twilio_signature(request: Request) -> None:
 class OutgoingCallRequest(BaseModel):
     request_id: str
     to: str
-    authorized_identity_fields: list[str] = []
+    brief: CallBrief
+    share: list[str] = []
     voice: str | None = None
 
     @field_validator("to")
@@ -71,8 +72,7 @@ async def health() -> dict:
 
 @app.get("/prompts", dependencies=[Depends(_validate_bearer_token)])
 async def prompts() -> list[dict]:
-    return [{"key": p.key, "name": p.name, "description": p.description, "required_context": p.required_context}
-            for p in scenarios.list()]
+    return [{"key": key, **book.model_dump()} for key, book in playbooks().items()]
 
 
 @app.get("/voices", dependencies=[Depends(_validate_bearer_token)])

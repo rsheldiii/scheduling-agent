@@ -1,0 +1,13 @@
+name: Bill or fee dispute
+description: Get a charge removed, a refund, a credit or a better rate.
+they_will_ask:
+  - The account holder's name and something to find the account, such as the last digits of the account number
+  - Which charge, the amount and the date
+  - Why it should come off
+settle_first:
+  - The amount, and which bill it's on
+  - What identifies the account. Last digits are enough; never a full card number.
+  - The reason, meaning what happened. Good payment history helps.
+  - The least they'd settle for, if not the whole amount
+usually_shared: []
+on_the_call: Ask plainly for the whole amount back and give the reason. If they say no, ask once more or ask who can approve it. A partial offer is a start, so ask for the rest once before taking it. Turn down plan changes and add-ons. Get a confirmation or when it will show up.

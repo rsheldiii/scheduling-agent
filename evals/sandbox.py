@@ -17,7 +17,8 @@ load_dotenv(ROOT / "secrets.env")
 _directory = tempfile.TemporaryDirectory(prefix="scheduling-evals-")
 atexit.register(_directory.cleanup)
 os.environ.update(DATA_DIR=_directory.name, USER_INFO_SECRET="synthetic-evaluation-only",
-                  DEFAULT_TIMEZONE="America/New_York")
+                  DEFAULT_TIMEZONE="America/New_York", PHONE_NUMBER_FROM="+16175550199",
+                  DOMAIN="evals.invalid")
 
 from evals import budget  # noqa: E402
 from src import call_tools, live, persistence as db  # noqa: E402

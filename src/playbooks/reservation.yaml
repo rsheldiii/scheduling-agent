@@ -1,0 +1,9 @@
+name: Reservation
+description: Book, change or cancel a table, or something similar such as a court, lane or room.
+they_will_ask:
+  - Party size, date and time
+  - A name for the booking
+settle_first:
+  - Party size
+  - Date and time, and how far either side is fine. The first choice is often taken.
+on_the_call: If the time asked for is taken, ask what they have near it and take the closest one inside the range. Don't agree to a deposit or minimum spend unless it was cleared.

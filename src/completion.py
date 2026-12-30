@@ -6,7 +6,7 @@ from pydantic import Field
 from .domain import Contract
 from .privacy import safe_fragments
 from .policy import TASK_POLICY
-from .preparation import extract
+from .review import extract
 
 
 class Completion(Contract):

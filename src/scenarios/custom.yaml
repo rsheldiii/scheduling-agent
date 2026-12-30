@@ -1,4 +1,0 @@
-name: Custom call
-description: Any phone task that does not fit another scenario.
-required_context: []
-instructions: Establish the goal, the role being represented, constraints and acceptable alternatives.

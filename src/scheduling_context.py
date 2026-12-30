@@ -16,6 +16,11 @@ def recipient_context(supplied: RecipientContext | None = None) -> RecipientCont
     return RecipientContext.model_validate(result.model_dump())
 
 
+def today(zone: str = "") -> str:
+    """Spelled out in local time: a UTC date is already tomorrow on a US evening."""
+    return datetime.now(ZoneInfo(zone or os.getenv("DEFAULT_TIMEZONE") or "UTC")).strftime("%A %B %-d, %Y, %-I:%M %p %Z")
+
+
 def local_time(value: datetime, zone: str) -> datetime:
     if value.utcoffset() is not None:
         return value

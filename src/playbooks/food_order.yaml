@@ -1,0 +1,10 @@
+name: Food order
+description: Order takeout or delivery by phone.
+they_will_ask:
+  - Items, sizes and quantities
+  - Pickup or delivery, and the address for delivery
+  - A name, sometimes a phone number
+settle_first:
+  - What to order, with sizes, and one acceptable swap if something is out
+  - Pickup or delivery, and when. For delivery, the address.
+on_the_call: Order everything in one go, then ask the total and roughly when it'll be ready. A vague answer is fine. Pay on pickup or delivery; never give card details. Skip upsells.

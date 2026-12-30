@@ -1,0 +1,9 @@
+name: Message or invitation
+description: Pass a message to a friend or relative, or invite them to something.
+they_will_ask:
+  - Who's calling, and why it isn't the owner calling
+  - Whether everything is okay
+  - Obvious follow-ups about the plan
+settle_first:
+  - Nothing, if the message is clear. For an invitation, when and where.
+on_the_call: This is someone they know, so be warm and unhurried. If the message is an ordinary one, say early on that it's nothing to worry about, but don't vouch for things you weren't told. Give the message, make sure it landed, and offer to pass back any question you can't answer.

@@ -1,7 +1,0 @@
-name: Restaurant reservation
-description: Reserve a table at a restaurant.
-required_context:
-  - Party size
-  - Date and acceptable times
-  - Relevant seating or accessibility needs
-instructions: Arrange the requested reservation within the owner's constraints. Clarify terms that materially affect the decision if they arise; do not solicit a policy checklist. Do not agree to unapproved charges.

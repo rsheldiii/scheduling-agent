@@ -1,0 +1,13 @@
+name: Service appointment
+description: Book, move or cancel a haircut, car repair, plumber, cleaner, installer or other service.
+they_will_ask:
+  - What needs doing. For a repair, what it is, make and model, and what's going wrong.
+  - Whether an offered time works
+  - A particular person, for salons and the like
+  - The address, if they come to the home
+settle_first:
+  - What needs doing, specifically enough for them to book the right slot. For a fault, what it does and when.
+  - Timing. Which days, and any times of day to avoid beyond what's on the calendar.
+  - A preferred person, for haircuts and other personal services, and whether anyone else will do
+  - If someone comes to the home, the address, and whether a call-out fee is fine and up to how much
+on_the_call: Don't approve work or fees that weren't cleared beforehand. Booking a look or an estimate is fine.

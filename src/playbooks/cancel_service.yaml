@@ -1,0 +1,11 @@
+name: Cancel a membership or service
+description: Cancel a gym, subscription, contract or utility.
+they_will_ask:
+  - Something to find the account, such as the member email, phone or number
+  - Why they're leaving
+  - Whether they'd take a pause or a discount instead
+settle_first:
+  - The email, phone or number the account is under
+  - When it should end
+  - Whether any offer would change their mind. Assume not if they didn't say.
+on_the_call: They will offer a pause or a discount. Say no thanks and ask again to cancel, as many times as it takes, without arguing. A short reason is enough. Get the end date, and ask once whether anything more will be charged.
