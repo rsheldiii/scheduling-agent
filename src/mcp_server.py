@@ -10,6 +10,7 @@ from mcp.types import ClientCapabilities, ElicitationCapability
 from pydantic import Field, create_model
 
 from . import call_service as service
+from . import owner
 from .domain import CallBrief, RecipientContext
 from .playbooks import playbooks
 from .privacy import decrypt_evidence, redact, safe_fragments
@@ -25,7 +26,8 @@ def _build_transport_security() -> TransportSecuritySettings:
 
 mcp = FastMCP("scheduling-agent", streamable_http_path="/", transport_security=_build_transport_security(),
     instructions="""Makes phone calls for the owner. For each call: prepare_call for the playbook, ask the owner once for
-whatever is missing, place_call, then get_call_outcome and tell them how it went. It also answers
+whatever is missing, place_call, then get_call_outcome straight away and tell them how it went. If it comes back with an
+owner_question, someone is holding on the line: ask the owner at once, then answer_question. It also answers
 the owner's line; recent_calls has the messages. Never invent answers or assume consent.""")
 
 
@@ -136,6 +138,9 @@ if os.getenv("DEBUG_TRANSCRIPTS", "false").lower() == "true":
 async def get_call_outcome(request_id: str, poll: bool = False, ctx: Context = None) -> dict:  # type: ignore[assignment]
     """Wait for the call to finish and return how it went. poll=True returns the current state at once.
 
+    Call this as soon as place_call has dialled, and keep it running: it is how the phone agent reaches the owner mid-call. If
+    owner_question comes back, ask the owner exactly that right away, pass the reply to answer_question, then call this again.
+
     Tell the owner the result, plus anything in outcome.unresolved that they'd want to know or have to do. If calendar_status
     says the event was not saved, say so."""
     elapsed = 0
@@ -143,7 +148,32 @@ async def get_call_outcome(request_id: str, poll: bool = False, ctx: Context = N
         row = service.require_call(request_id)
         if poll or row.status in service.TERMINAL:
             return service.snapshot(row)
-        await asyncio.sleep(5)
-        elapsed += 5
-        if ctx is not None:
+        owner.watching(row.id)
+        question = owner.pending(row.id)
+        if question:
+            who = row.brief.get("recipient") or "the other party"
+            try:
+                action, data = await asyncio.wait_for(
+                    _ask_owner(ctx, f"On the phone with {who}, who is waiting: {question.text}", {"answer": (str, "Your answer")}),
+                    question.seconds_left())
+            except TimeoutError:
+                continue
+            if action == "unsupported":
+                return {**service.snapshot(row), "owner_question": question.text, "seconds_to_answer": round(question.seconds_left()),
+                        "next_step": "They are holding on the line. Ask the owner this now, then answer_question, then get_call_outcome."}
+            owner.answer(row.id, data.get("answer"))
+            continue
+        await asyncio.sleep(1)
+        elapsed += 1
+        if ctx is not None and elapsed % 5 == 0:
             await ctx.report_progress(elapsed)
+
+
+@mcp.tool()
+async def answer_question(request_id: str, answer: str) -> dict:
+    """Pass the owner's reply to an owner_question into the live call. Only what the owner actually said; never answer for them."""
+    row = service.require_call(request_id)
+    owner.watching(row.id)
+    delivered = bool(answer.strip()) and owner.answer(row.id, answer.strip()[:1000])
+    return {"delivered": delivered, "next_step": "Call get_call_outcome again now." if delivered else
+            "Too late: the agent has already moved on. Call get_call_outcome to see how it ended."}

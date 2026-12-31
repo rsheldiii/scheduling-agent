@@ -61,6 +61,7 @@ def report(row: Any) -> dict[str, Any]:
         "reply_ms_median": round(median(replies)) if replies else None, "reply_ms_worst": round(max(replies)) if replies else None,
         "talked_over": sum(r < 200 for r in replies),
         "tools": [{k: t.get(k) for k in ("name", "status", "elapsed_ms")} for t in tools],
+        "owner_questions": usage.get("owner_questions", []),
         "completion_check_failures": usage.get("completion_check_failures", 0),
         "backend_tokens": sum(u.get("total_tokens", 0) for u in usage.get("backend", {}).values()),
         "voice_usage": usage.get("voice"),

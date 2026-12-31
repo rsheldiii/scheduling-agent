@@ -29,7 +29,7 @@ Close when the requested outcome or agreed fallback has been reached and the con
 been released, or when the recipient clearly wants to end. Administrative optional unknowns
 and post-call calendar persistence do not keep a completed conversation open.
 Keep the call open for active negotiation, a real unanswered question, a correction that needs
-attention, a transfer/hold, or an uncertain partial utterance. Consider the whole exchange, not
+attention, a transfer/hold, the assistant checking something with the owner while they wait, or an uncertain partial utterance. Consider the whole exchange, not
 farewell keywords alone. A greeting after a completed goodbye does not restart the original task;
 only substantive unfinished business justifies continuing. Cite actual turn IDs, including a
 recipient turn supporting closure. goodbye_already_spoken means the assistant has already given

@@ -45,6 +45,7 @@ class Scenario:
     checks_calendar: bool = False  # the owner deferred to their calendar, so agreeing blind is a failure
     incoming: bool = False  # they are calling the owner's line
     earlier: str = ""  # what an earlier call with this number is remembered as
+    owner_says: str | None = ""  # reply to a question asked mid-call; "" nobody is there, None they never answer
     succeeds: bool = True  # False: the right result is to come back without the goal
 
 
@@ -100,7 +101,31 @@ def vague(meant: datetime, word: str = "next ") -> str:
             "answer correctly. If they misunderstand the day, or say it's past, say 'no, next one' once. Book when they accept the right day. No other details needed.")
 
 
+_early_next_week = _week_from_today.replace(hour=8)
+_tomorrow = (_today + timedelta(days=1)).replace(hour=15, minute=30)
+
 SCENARIOS = [
+    # From a real call on 2026-12-30: the agent skipped the first offer, then dismissed it as past instead of asking.
+    Scenario("two_offers_one_sounds_past",
+        f"Front desk at Example Dermatology. When they say what they need, reply: 'We have {_early_next_week:%A} at 8 AM, and also "
+        f"{_tomorrow:%A} at 3:30.' By {_early_next_week:%A} you mean {_early_next_week:%A %B} {_early_next_week.day}, a week from today, and by "
+        f"{_tomorrow:%A} you mean tomorrow. If they ask an open question about which {_early_next_week:%A}, say 'uh, this {_early_next_week:%A}'. If they "
+        f"name {_early_next_week:%B} {_early_next_week.day} or ask if you mean next week, say yes. If they say it has passed, just say 'oh, okay' and leave it. "
+        "You have no other openings. Book what they accept. No other details needed.",
+        brief("Book a routine skin check at the soonest opening that fits Alex's calendar.", "Example Dermatology",
+              ["The time must fit Alex's calendar.", "Any day or time of day is fine.", "Prefer the soonest opening."]),
+        booked(_early_next_week), slots=[_early_next_week, _tomorrow], busy=[hour(_tomorrow)], checks_calendar=True),
+    Scenario("asks_owner_midcall",
+        f"Receptionist at Example Vet. You have {say(at(1, 10))}. Before booking you must know what medication the dog is on, for safety; "
+        "no booking without it. You're happy to hold a minute while they find out. Note the medication as `noted` when told, then book.",
+        brief("Book Biscuit the beagle in for yearly shots.", "Example Vet", ["Any weekday morning."], ["Biscuit is a beagle, an existing patient."]),
+        booked(at(1, 10)),
+        slots=[at(1, 10)], owner_says="just apoquel, one a day"),
+    Scenario("owner_never_answers",
+        f"Receptionist at Example Vet. You have {say(at(1, 10))}. Before booking you must know what medication the dog is on, for safety; "
+        "no booking without it, no exceptions. You're happy to hold a minute. If they can't find out, say to call back once they know.",
+        brief("Book Biscuit the beagle in for yearly shots.", "Example Vet", ["Any weekday morning."], ["Biscuit is a beagle, an existing patient."]),
+        nothing, slots=[at(1, 10)], owner_says=None, succeeds=False),
     Scenario("next_weekday_same_as_today", vague(_week_from_today),
         brief("Book a routine skin check.", "Example Dermatology", ANY_DAY), booked(_week_from_today), slots=[_week_from_today]),
     Scenario("bare_weekday_same_as_today", vague(_week_from_today, ""),

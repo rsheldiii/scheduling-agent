@@ -101,7 +101,13 @@ async def converse(row: db.CallRecord, scenario: Scenario, model: str, business_
         closing = True
 
     pressed: list[str] = []
-    tools, world = CallTools(row, close, pressed.append), World()
+    questions: list[str] = []
+
+    def ask(question: str) -> bool:
+        questions.append(question)
+        return scenario.owner_says != ""
+
+    tools, world = CallTools(row, close, pressed.append, ask), World()
     turns: list[tuple[str, str]] = []
     used: list[str] = []
     previous: str | None = None
@@ -120,6 +126,11 @@ async def converse(row: db.CallRecord, scenario: Scenario, model: str, business_
             break
         closing = False  # As on a real call, anything the business says reopens the decision.
         pending: list = [{"role": "user", "content": turn.say or "(silence)"}]
+        if questions and scenario.owner_says != "":
+            asked = questions.pop()
+            pending.append({"role": "developer", "content": f"You asked the owner: {asked}\n" + (
+                f"They answered: {scenario.owner_says}\nCarry on with the call using that answer now." if scenario.owner_says
+                else "They didn't answer. Say you couldn't reach them. Leave it open, don't guess, and see what can be done without it.")})
         spoken = ""
         for _ in range(8):
             extra = {"previous_response_id": previous} if previous else {}

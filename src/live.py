@@ -12,14 +12,14 @@ from typing import Any, cast
 from fastapi import WebSocket
 from openai.types.live.session_config_param import SessionConfigParam
 
-from . import persistence as db
+from . import owner, persistence as db
 from .call_service import config, hangup
 from .call_tools import CallTools, tool_schemas
 from .review import openai_client
-from .privacy import encrypt_evidence, profile_metadata
+from .privacy import encrypt_evidence, profile_metadata, redact
 from .scheduling_context import today
 from .voices import DEFAULT_VOICE
-from .telemetry import failure
+from .telemetry import event as log_event, failure
 from .completion import assess_completion
 from .domain import CallBrief
 from .policy import TASK_POLICY
@@ -86,7 +86,8 @@ class LiveCall:
         self.output: asyncio.Queue[tuple[str, str]] = asyncio.Queue(maxsize=100)
         self.batches: asyncio.Queue[list[dict]] = asyncio.Queue(maxsize=16)
         self.fragments: list[dict] = []
-        self.usage: dict[str, Any] = {"final_confirmed": False, "backend": {}, "tools": [], "completion": [], "replies_ms": []}
+        self.usage: dict[str, Any] = {"final_confirmed": False, "backend": {}, "tools": [], "completion": [], "replies_ms": [],
+                                      "owner_questions": []}
         self.pending_marks: dict[str, int] = {}
         self.unplayed: set[str] = set()  # Marks of audible speech the caller has not heard yet.
         self.serial = 0
@@ -108,7 +109,7 @@ class LiveCall:
         self.last_heard = 0.0
         self.last_spoke = 0.0
         self.revision = 0
-        self.tools = CallTools(row, self.request_close, self.press_keys)
+        self.tools = CallTools(row, self.request_close, self.press_keys, self.ask_owner)
         self.connection: Any = None
         self.tasks: list[asyncio.Task] = []
         self.hangup_attempted = False
@@ -124,6 +125,38 @@ class LiveCall:
         """Queued behind speech, so tones and words reach the phone in the order they happened."""
         self.last_output = time.monotonic()
         self.output.put_nowait(("", digits))
+
+    def ask_owner(self, text: str) -> bool:
+        question = owner.ask(self.row.id, text)
+        if question is None:
+            return False
+        self.spawn(lambda: self.relay_answer(question), "owner_answer")
+        return True
+
+    async def relay_answer(self, question: owner.OwnerQuestion) -> None:
+        """Wait beside the conversation, not inside the tool call, so the voice can keep talking meanwhile."""
+        timed_out = False
+        try:
+            answer = await asyncio.wait_for(asyncio.shield(question.answer), question.seconds_left())
+        except TimeoutError:
+            answer, timed_out = None, True
+        seconds = round(time.monotonic() - question.asked, 1)
+        result = "answered" if answer else "timed_out" if timed_out else "declined"
+        self.usage["owner_questions"].append({"result": result, "seconds": seconds})
+        log_event("owner_question", self.row.id, result=result, seconds=seconds)
+        if answer:
+            # What the owner decided is part of the plan from here on, for the completion check and the report.
+            self.row.brief = {**self.row.brief, "facts": [*self.row.brief.get("facts", [])[:29],
+                redact(f"Asked during the call: {question.text} The owner answered: {answer}")]}
+            db.update_call(self.row.id, brief=self.row.brief)
+            content = f"You asked the owner: {question.text}\nThey answered: {answer}\nCarry on with the call using that answer now."
+        else:
+            content = f"The owner didn't answer: {question.text}\nSay you couldn't reach them. Leave it open, don't guess, and see what can be done without it."
+        owner.settle(self.row.id)
+        if self.close_requested is not None and not answer:
+            return  # They have said goodbye; there is nobody to tell.
+        await self.connection.session.instructions.append(delegation_id=None, content=content,
+                                                          event_id=f"owner_{len(self.usage['owner_questions'])}")
 
     def time_reply(self) -> None:
         """Note how long they waited, if we are starting to speak after they did. Transcript timestamps are too coarse for this."""
@@ -185,6 +218,7 @@ class LiveCall:
         finally:
             for task in self.tasks:
                 task.cancel()
+            owner.forget(self.row.id)
             await asyncio.gather(*self.tasks, return_exceptions=True)
             await self.end_phone()
             await self.save_evidence()

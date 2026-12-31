@@ -72,13 +72,15 @@ This is a voice-call scheduling agent. An MCP client (e.g., Claude) uses the MCP
 
 **Telemetry** (`src/telemetry.py`): logs are JSON lines on stdout. `event()` marks call milestones and `failure()` records an error's type and line, never its message. Each finished call logs `call_finished` and keeps the same report in `CallRecord.usage["report"]`, which the `call_metrics` MCP tool reads. No numbers, transcripts or tool arguments. Every broad `except` on the call path must call `failure()`.
 
+**Asking the owner mid-call** (`src/owner.py`): the backend's `ask_owner` opens an in-memory question. A client waiting in `get_call_outcome` puts it to the owner, by elicitation or by returning `owner_question` for `answer_question`. `LiveCall.relay_answer` feeds the reply to the voice. If no client is waiting, the tool says so and the agent leaves the point open.
+
 **Transcripts:** `DEBUG_TRANSCRIPTS=true` adds a `call_transcript` MCP tool for debugging. It is off by default and must stay off in anything launched to other people.
 
 **Live audio** (`src/live.py`): GPT-Live streams audio continuously and pads with silence, so use `audible()` rather than the arrival of audio to decide whether the agent is speaking.
 
 ## Project Structure Hints
 
-- `src/mcp_server.py` — the five MCP tools; `src/call_service.py` — placement and Twilio lifecycle
+- `src/mcp_server.py` — the MCP tools; `src/call_service.py` — placement and Twilio lifecycle
 - `src/playbooks.py`, `src/review.py` — what a call needs, and the check before dialling; `src/domain.py` — contracts shared by everything
 - `src/live.py` — the call itself; `src/call_tools.py` — tools available during it; `src/completion.py` — decides when it is over
 - `src/finalization.py` — outcome extraction, calendar write, recovery worker

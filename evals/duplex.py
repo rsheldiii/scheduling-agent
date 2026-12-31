@@ -24,7 +24,7 @@ from evals.scenarios import SCENARIOS, Scenario, World
 from evals.scoring import open_call, score
 from openai import AsyncOpenAI
 from pydantic import BaseModel
-from src import live, persistence as db, privacy
+from src import live, owner, persistence as db, privacy
 
 BUSINESS = """You are a person at work answering a business phone. You are not an assistant and you are not selling
 your helpfulness. Your situation and private facts: {facts}
@@ -169,6 +169,16 @@ async def listen(client: AsyncOpenAI, path: str) -> str:
     return result.choices[0].message.content or ""
 
 
+async def play_owner(scenario: Scenario, call_id: str) -> None:
+    """Stand in for the client waiting on the call: a question takes the owner a while to see and answer."""
+    while scenario.owner_says != "":
+        owner.watching(call_id)
+        if owner.pending(call_id) and scenario.owner_says:
+            await asyncio.sleep(12)
+            owner.answer(call_id, scenario.owner_says)
+        await asyncio.sleep(1)
+
+
 async def call(client: AsyncOpenAI, scenario: Scenario, voice: str, hear: bool, limit: float = 170) -> dict:
     budget.check()
     sandbox.busy.set(scenario.busy)
@@ -188,6 +198,7 @@ async def call(client: AsyncOpenAI, scenario: Scenario, voice: str, hear: bool, 
         hello = asyncio.create_task(line.listen_to_business())
         runtime = live.LiveCall(row, line, "MZ-duplex")  # type: ignore[arg-type]
         running = asyncio.create_task(runtime.run())
+        reachable = asyncio.create_task(play_owner(scenario, row.id))
         # Until our session starts, nothing reaches the business, and Live needs input to keep its clock moving.
         while not runtime.serial and not running.done():
             await business.session.input_audio.append(audio=base64.b64encode(b"\xff" * 160).decode())
@@ -197,6 +208,7 @@ async def call(client: AsyncOpenAI, scenario: Scenario, voice: str, hear: bool, 
         runtime.fail("eval_timeout")
         await asyncio.wait({running}, timeout=20)
         hello.cancel()
+        reachable.cancel()
     seconds = max(line.ends.values())
     budget.record("live", 2 * seconds / 60 * budget.LIVE_PER_MINUTE)
     for usage in runtime.usage["backend"].values():
