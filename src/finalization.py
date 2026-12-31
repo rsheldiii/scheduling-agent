@@ -11,10 +11,12 @@ from .review import extract
 from .privacy import decrypt_evidence, redact_data, safe_fragments
 from .tools import google_calendar as calendar
 from .telemetry import event, failure, report
+from .scheduling_context import today
 from .policy import TASK_POLICY
 
 
 async def finalize(row: db.CallRecord) -> None:
+    called = datetime.fromisoformat(row.dialed_at or row.created_at)  # A plan can sit for hours before it is dialled.
     if row.outcome is None:
         fragments = safe_fragments(decrypt_evidence(row.id, row.evidence))
         if not fragments:
@@ -31,7 +33,7 @@ date and start time. Record a confirmed appointment even if it might conflict wi
 constraints or calendar, and put a conflict the conversation reveals in unresolved. Calendar
 lookups during the call are not in the transcript, so do not report them as missing. Resolve its timezone from
 explicit conversation corrections or the supplied recipient context, applying the IANA zone's
-rules for the appointment date. If neither supplies a timezone, do not invent one.
+rules for the appointment date. A date said without a year is the next one after call_date. If neither supplies a timezone, do not invent one.
 Use the recipient's stated duration when supplied. Otherwise create a calendar planning hold
 using brief.calendar_hold_minutes and set end_is_estimated=true; never present that estimate
 as a clinic-confirmed visit length. Location may come from supplied recipient context and may
@@ -47,7 +49,7 @@ this extraction and reports its status separately. Never include assertions abou
 the owner's calendar was saved, or calendar-persistence warnings in summary or unresolved.
 An absent optional detail or minor transcription spelling variation is not an unresolved
 task unless it creates a material ambiguity requiring the owner's action.""",
-                {"brief": row.brief, "call_date": row.created_at, "end_reason": row.end_reason,
+                {"brief": row.brief, "call_date": today(row.brief.get("recipient_context", {}).get("timezone", ""), called), "end_reason": row.end_reason,
                  "prior_calls": db.history(number=row.counterparty_number, incoming=True, exclude=row.id),
                  "fragments": fragments}, role="SUMMARY")
             outcome = CallOutcome.model_validate(redact_data(outcome.model_dump(mode="json")))
@@ -57,6 +59,8 @@ task unless it creates a material ambiguity requiring the owner's action.""",
                 recipient = {f["id"] for f in fragments if f["speaker"] == "user" and f["text"] != "[redacted fragment]"}
                 if not cited <= known or not cited.intersection(recipient):
                     raise ValueError("Calendar confirmation references are invalid")
+                if outcome.calendar_event.start < called:
+                    raise ValueError("A new appointment cannot start before the call that booked it")
                 brief = CallBrief.model_validate(row.brief)
                 entry = outcome.calendar_event
                 if entry.end_is_estimated:

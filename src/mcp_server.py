@@ -91,7 +91,7 @@ async def recent_calls(incoming_only: bool = True, limit: int = 10) -> list[dict
 
     Use this when the owner asks what they missed or whether someone called back. incoming_only=False includes calls placed.
     """
-    return [{"request_id": r.id, "date": r.created_at, "direction": r.direction, "number": r.counterparty_number,
+    return [{"request_id": r.id, "date": r.dialed_at or r.created_at, "direction": r.direction, "number": r.counterparty_number,
              "caller_id": r.caller_name, "status": r.status, "summary": r.summary,
              "unresolved": (r.outcome or {}).get("unresolved", []), "calendar_status": r.calendar_status}
             for r in service.db.recent(max(1, min(limit, 50)), incoming_only)]
@@ -103,7 +103,7 @@ async def call_metrics(limit: int = 20) -> list[dict]:
 
     No transcripts or numbers. Not for telling the owner what a call was about; use get_call_outcome or recent_calls.
     """
-    return [{"request_id": r.id, "date": r.created_at, "status": r.status, "result": (r.outcome or {}).get("result"),
+    return [{"request_id": r.id, "date": r.dialed_at or r.created_at, "status": r.status, "result": (r.outcome or {}).get("result"),
              "error": r.error, **(r.usage or {}).get("report", {"end_reason": r.end_reason})}
             for r in service.db.recent(max(1, min(limit, 100)), incoming_only=False)]
 

@@ -204,7 +204,7 @@ def history(*, number: str | None, query: str = "", limit: int = 5,
         rows = list(session.exec(stmt))
     rows.sort(key=lambda r: (bool(number and r.counterparty_number == number),
                             sum(t in (r.summary or "").lower() for t in tokens), r.created_at), reverse=True)
-    return [{"call_id": r.id, "number": r.counterparty_number, "date": r.created_at,
+    return [{"call_id": r.id, "number": r.counterparty_number, "date": r.dialed_at or r.created_at,
              "direction": r.direction, "summary": redact(r.summary or "")[:1600],
              "outcome": (r.outcome or {}).get("result"),
              "calendar_status": r.calendar_status,

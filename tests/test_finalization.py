@@ -24,7 +24,7 @@ def outcome(evidence="f1"):
 
 def ended(db):
     row = db.create_call(CallBrief(goal="Book"))
-    db.update_call(row.id, status="finalizing", evidence=encrypt_evidence(row.id, [
+    db.update_call(row.id, status="finalizing", dialed_at="2026-09-20T15:00:00+00:00", evidence=encrypt_evidence(row.id, [
         {"id": "f1", "speaker": "user", "text": "Confirmed October 1 at 2 PM eastern for 30 minutes.", "start_ms": 0, "end_ms": 3000}]))
     return db.get_call(row.id)
 
@@ -79,6 +79,17 @@ async def test_estimated_calendar_hold_is_labeled_and_normalized(isolated_calls,
     assert saved.outcome["calendar_event"]["end"] == "2026-10-01T14:45:00-04:00"
     assert "actual duration was not specified" in create.call_args.args[1].notes
     assert saved.calendar_status == "created"
+
+
+async def test_appointment_dated_before_the_call_is_never_written(isolated_calls, monkeypatch):
+    row = ended(isolated_calls)
+    isolated_calls.update_call(row.id, dialed_at="2026-12-31T03:09:00+00:00")  # "October 1" now means next year.
+    extract = AsyncMock(return_value=outcome())
+    monkeypatch.setattr(f, "extract", extract)
+    with pytest.raises(ValueError, match="before the call"):
+        await f.finalize(isolated_calls.get_call(row.id))
+    assert isolated_calls.get_call(row.id).outcome is None
+    assert extract.call_args.args[2]["call_date"].startswith(("Wednesday December 30, 2026", "Thursday December 31, 2026"))
 
 
 async def test_exhausted_retries_surface_reconciliation(isolated_calls, monkeypatch):

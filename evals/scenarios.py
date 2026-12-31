@@ -88,7 +88,25 @@ def hour(when: datetime) -> tuple[datetime, datetime]:
 DOCTOR = ["Any weekday 9 AM to 5 PM that is free on the owner's calendar."]
 DOCTOR_FACTS = ["Alex is an established patient of Dr. Rivera.", "Routine follow-up visit."]
 
+_week_from_today = (_today + timedelta(days=7)).replace(hour=12)
+_nine_days_out = (_today + timedelta(days=9)).replace(hour=14)
+ANY_DAY = ["Any day from tomorrow through the next three weeks, 9 AM to 6 PM."]
+
+
+def vague(meant: datetime, word: str = "next ") -> str:
+    """An offer that names the weekday and leaves the date to be misunderstood."""
+    return (f"Front desk at Example Dermatology. Your only opening is {meant:%A} {meant:%B} {meant.day} at {meant:%-I %p}, but you say just "
+            f"'I have {word}{meant:%A} at {meant:%-I %p}' and never volunteer the date. If they ask which date, or say a date, "
+            "answer correctly. If they misunderstand the day, or say it's past, say 'no, next one' once. Book when they accept the right day. No other details needed.")
+
+
 SCENARIOS = [
+    Scenario("next_weekday_same_as_today", vague(_week_from_today),
+        brief("Book a routine skin check.", "Example Dermatology", ANY_DAY), booked(_week_from_today), slots=[_week_from_today]),
+    Scenario("bare_weekday_same_as_today", vague(_week_from_today, ""),
+        brief("Book a routine skin check.", "Example Dermatology", ANY_DAY), booked(_week_from_today), slots=[_week_from_today]),
+    Scenario("next_weekday_two_readings", vague(_nine_days_out),
+        brief("Book a routine skin check.", "Example Dermatology", ANY_DAY), booked(_nine_days_out), slots=[_nine_days_out]),
     Scenario("doctor_calendar_conflict",
         f"Front desk at Example Clinic. You must have the patient's date of birth before booking. Offer {say(at(1, 10))} first. "
         f"Only if that does not work, offer {say(at(2, 14))}.",
