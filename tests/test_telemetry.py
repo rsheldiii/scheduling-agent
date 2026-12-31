@@ -56,3 +56,14 @@ async def test_finished_call_is_logged_and_kept_without_private_content(isolated
     assert "2025550123" not in line and "private words" not in line
     [kept] = await mcp_server.call_metrics()
     assert kept["reply_ms_median"] == 1500 and kept["end_reason"] == "remote_hangup"
+
+
+async def test_transcript_is_readable_redacted_and_off_by_default(isolated_calls, monkeypatch):
+    monkeypatch.setattr("src.privacy.load_sensitive_user_info", lambda: {"member_id": "98761234"})
+    row = db.create_call(CallBrief(goal="Book."))
+    said = [("user", "Number?", 0), ("assistant", "It's 9876", 900), ("assistant", "1234.", 1500)]
+    db.update_call(row.id, evidence=encrypt_evidence(row.id, [{**part(who, at, at + 400), "text": text} for who, text, at in said]))
+    result = await mcp_server.call_transcript(row.id)
+    assert [t["speaker"] for t in result["turns"]] == ["them", "agent"]
+    assert "9876" not in str(result) and "1234" not in str(result["turns"])
+    assert "call_transcript" not in {t.name for t in await mcp_server.mcp.list_tools()}
